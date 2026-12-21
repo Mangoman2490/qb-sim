@@ -297,6 +297,11 @@ export function finishUserGame(L, res) {
   const xp = Math.round(userLine.cmp * 2 + userLine.pyd * 0.1 + userLine.ptd * 12 - userLine.int * 6 + (won ? 25 : 0) + (storyOk ? 40 : 0) + (userLine.ryd || 0) * 0.1);
   const lv = gainXP(L, Math.max(5, xp));
   userRecap(L, g, res, won, story, storyOk);
+  const pr = passerRating(userLine);
+  (L.user.recent ||= []).push({ y: L.year, w: L.week, pr, won, int: userLine.int || 0, ptd: userLine.ptd || 0, pyd: userLine.pyd || 0, opp: home ? g.away : g.home, full: !(story && story.start) });
+  if (L.user.recent.length > 5) L.user.recent.shift();
+  L.user.lastGame = L.user.recent[L.user.recent.length - 1];
+  coachDecision(L);
   return { xp: Math.max(5, xp), levels: lv, won, story, storyOk };
 }
 
@@ -326,12 +331,15 @@ export function simRestOfWeek(L) {
   L.halftime = null; // a half-played game can't be resumed once the week is over
   if (L.phase === 'regular') {
     playersOfWeek(L, games);
+    teamNews(L, games);
     backgroundStories(L);
+    weeklyTake(L, games);
     updateMvp(L);
     updatePower(L);
     L.week++;
     if (L.week >= L.schedule.length) { startPlayoffs(L); return; }
     maybePlayoffStory(L);
+    maybeComeback(L);
     maybeMatchupStory(L);
   } else advancePlayoffs(L);
 }
@@ -609,6 +617,97 @@ export function changeTeam(L, teamId, years) {
   addNews(L, `${fullName(L.players[L.user.pid])} signs a ${years}-year deal with ${teamLabel(L, teamId)}${old && old !== teamId ? `, leaving ${teamInfo(L, old).city}` : ''}.`, 'move');
 }
 export function resign(L, years) { L.user.contract = { years, signed: L.year }; addNews(L, `${fullName(L.players[L.user.pid])} re-signs with ${teamLabel(L, L.user.teamId)} for ${years} years.`, 'move'); }
+
+// ---------------- the coach: bad games get you warned, then benched ----------------
+export function passerRating(l) {
+  if (!l || !l.att) return 0;
+  const c = (v) => clamp(v, 0, 2.375);
+  const a = c((l.cmp / l.att - 0.3) * 5), b = c((l.pyd / l.att - 3) * 0.25), d = c((l.ptd / l.att) * 20), e = c(2.375 - (l.int / l.att) * 25);
+  return Math.round(((a + b + d + e) / 6) * 1000) / 10;
+}
+export function coachName(L, id) { const t = L.teams.find((x) => x.id === id); if (!t.coach) t.coach = 'Coach ' + pick(LAST); return t.coach; }
+const badGame = (g) => g.pr < 58 || g.int >= 3 || (!g.won && g.pr < 72);
+function coachDecision(L) {
+  const u = L.user; if (!u.starter || L.phase !== 'regular') return;
+  const last = u.recent.filter((g) => g.y === L.year && g.full).slice(-3);
+  const team = L.teams.find((t) => t.id === u.teamId); const coach = coachName(L, u.teamId); const me = L.players[u.pid];
+  const bads = last.filter(badGame).length; const lastBad = last.length && badGame(last[last.length - 1]);
+  const patience = { rookie: 3, pro: 2, allpro: 2, legend: 2 }[L.settings.difficulty] || 2;
+  if (last.length >= 2 && last.slice(-2).every((g) => g.pr >= 88)) u.warned = false; // two good games clears the warning
+  if (!lastBad || team.streak >= 2) return;
+  if (!u.warned && bads >= Math.min(2, patience)) {
+    u.warned = true;
+    addNews(L, `${coach} on ${me.last}: "He's got to take care of the football. We'll look at everything this week."`, 'user');
+    return;
+  }
+  if (u.warned && bads >= patience) {
+    const bk = Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
+    if (!bk) return;
+    u.starter = false; u.warned = false; u.benchedAt = { y: L.year, w: L.week }; bk.backup = false; u.recent = []; // fresh slate when he gets back in
+    addNews(L, `BENCHED: ${coach}: "We're going to start ${fullName(bk)}. ${me.last} needs to watch for a bit." `, 'user');
+    take(L, pick([
+      `They benched ${me.last}! BENCHED! I've been saying it for WEEKS. The kid isn't ready. Somebody get me a mirror, because I was RIGHT.`,
+      `${me.last} to the bench. You know what? GOOD. Accountability! ${fullName(bk)} has been waiting for this moment.`,
+      `I am not surprised. I am not shocked. I am DISAPPOINTED. ${me.last} had the keys and drove it into a ditch.`,
+    ]));
+  }
+}
+// while benched: the starter stumbles and the coach turns back to you
+function maybeComeback(L) {
+  const u = L.user; if (u.starter || !u.benchedAt || L.phase !== 'regular' || currentStory(L)) return;
+  const since = (L.year - u.benchedAt.y) * 30 + (L.week - u.benchedAt.w);
+  if (since < 2 || R() > 0.4 || !userGameThisWeek(L)) return;
+  const opp = userGameThisWeek(L); const oid = opp.home === u.teamId ? opp.away : opp.home;
+  const qb = activeAt(L, u.teamId, 'QB');
+  L.stories.push({ year: L.year, week: L.week, done: false, kind: 'benching', title: 'Back in', text: `${qb ? fullName(qb) : 'The starter'} threw two picks in the first half against ${teamInfo(L, oid).city}. ${coachName(L, u.teamId)} looks down the sideline at you. Second half, down 10-17. Win your job back.`,
+    start: { myScore: 10, oppScore: 17, drives: 3, label: '3rd Quarter' }, challenge: { kind: 'noint', text: 'Throw no interceptions' },
+    winText: `${pname(L.players[u.pid])} steps back in and steadies things. The job is his again.`, loseText: `A shaky return, but ${pname(L.players[u.pid])} gets the start next week anyway.` });
+  u.benchedAt = null;
+}
+
+// ---------------- hot takes: the TV analyst weighs in every week, mostly about your team ----------------
+function take(L, text) { addNews(L, `${ANALYST.name}: "${text}"`, 'take'); }
+function weeklyTake(L, games) {
+  const u = L.user; const me = L.players[u.pid]; const team = L.teams.find((t) => t.id === u.teamId); if (!team) return;
+  const nm = teamInfo(L, u.teamId).name; const g = u.lastGame && u.lastGame.y === L.year && u.lastGame.w === L.week ? u.lastGame : null;
+  const opts = []; const used = (L.takeUsed ||= {}); const now = L.year * 100 + L.week;
+  const add = (key, w, t) => { if (used[key] && now - used[key] < 4) return; opts.push([w, t, key]); };
+  const pow = (me.awards || []).find((a) => a.k === 'pow' && a.y === L.year && a.w === L.week + 1);
+  const rank = (L.mvpLast || []).indexOf(me.id);
+  const rv = u.rival && L.players[u.rival];
+  if (g && u.starter) {
+    if (g.pr >= 115 && g.won) add('great', 5, pick([`${me.last}! ${me.last}!! ${g.pyd} yards, ${g.ptd} touchdowns. I don't want to hear ANYTHING else this week. The ${nm} have a QUARTERBACK.`, `Let me tell you something. What ${me.last} did out there? That's not luck. That's a MAN who's arrived.`, `I was wrong about ${me.last}. There, I said it. Write it down, because it won't happen again.`]));
+    else if (g.pr < 58) add('awful', 6, pick([`${me.last} looked LOST out there. ${g.int} interception${g.int === 1 ? '' : 's'}! Somebody check on the ${nm} coaching staff, because they have a decision to make.`, `I've seen better quarterback play at a car wash. ${me.last}, you are STINKING up the joint.`, `How long is this gonna go on? HOW LONG? ${me.last} is costing the ${nm} football games.`]));
+    else if (g.won) add('win', 2, pick([`The ${nm} got the W. ${me.last} did enough. Enough! Is that the standard now?`, `Solid day for ${me.last}. Not spectacular. Solid. I'll allow it.`]));
+    else add('loss', 3, pick([`Another loss for the ${nm}. At some point you gotta look at the quarterback, and I'm LOOKING.`, `${me.last} isn't the only problem. But he's the FIRST problem.`]));
+  }
+  if (!u.starter) add('bench', 3, pick([`Free ${me.last}! I don't care what anybody says, put the kid in!`, `The ${nm} are sitting ${me.last} and it's working out about as well as you'd think.`, `${me.last} holding a clipboard. Is that the plan? THAT'S the plan?`]));
+  if (pow) add('pow', 6, `${pow.label}: ${fullName(me)}. Now everybody wants to jump on the bandwagon. I was driving the bandwagon!`);
+  if (team.streak >= 3) add('hot', 4, pick([`${team.streak} straight for the ${nm}! I'm not saying Super Bowl. I'm not NOT saying Super Bowl.`, `Nobody wants to see the ${nm} right now. ${team.streak} in a row. They're ROLLING.`]));
+  if (team.streak <= -3) add('cold', 5, pick([`${-team.streak} straight losses. The ${nm} are in FREE FALL and somebody's gonna lose their job.`, `I can't watch the ${nm} anymore. ${-team.streak} in a row. It's PAINFUL.`]));
+  if (rank >= 0 && rank <= 2 && L.week >= 3) add('mvp', 4, `${me.last} in the MVP conversation? Top ${rank + 1}? I'll believe it when they hand him the trophy.`);
+  if (rv && rv.season.gp && me.season.gp && L.week >= 3) add('rival', 2, rv.season.pyd > me.season.pyd ? `${pname(rv)} has ${rv.season.pyd} yards. ${me.last} has ${me.season.pyd}. They took ${rv.last} first for a REASON.` : `${me.last} has outthrown ${pname(rv)} so far. Draft day looks a little different now, doesn't it?`);
+  const pr = L.power; if (pr && pr.prev) { const i = pr.ids.indexOf(u.teamId), j = pr.prev.indexOf(u.teamId); if (j - i >= 5) add('pjump', 3, `The ${nm} jumped ${j - i} spots in the power rankings. Up to No. ${i + 1}. Respect it.`); if (i - j >= 5) add('pdrop', 3, `The ${nm} fell ${i - j} spots in the power rankings. That's where they belong.`); }
+  // league takes now and then
+  const top = L.power?.ids?.[0];
+  if (top && top !== u.teamId) add('league', 1, `The ${teamInfo(L, top).name} are the best team in football right now. I don't wanna hear otherwise.`);
+  if (!opts.length || R() < 0.15) return;
+  let tw = opts.reduce((a, [w]) => a + w, 0), r = R() * tw;
+  for (const [w, t, key] of opts) if ((r -= w) <= 0) { used[key] = now; return take(L, t); }
+}
+
+// teammates' big days and awards, called out as your-team news
+function teamNews(L, games) {
+  const id = L.user.teamId; const g = games.find((x) => x.home === id || x.away === id); if (!g?.box) return;
+  for (const [pid, s] of Object.entries(g.box)) {
+    const p = L.players[pid]; if (!p || p.isUser || s.t !== id) continue;
+    if ((s.ryd || 0) >= 100) addNews(L, `Your RB ${pname(p)} ran for ${s.ryd} yards${s.rtd ? ` and ${s.rtd} TD` : ''}.`, 'team');
+    else if ((s.yds || 0) >= 100) addNews(L, `${pname(p)} (${p.pos}) caught ${s.rec} balls for ${s.yds} yards${s.rectd ? ` and ${s.rectd} TD` : ''}.`, 'team');
+    else if ((s.sacks || 0) >= 2) addNews(L, `${pname(p)} wrecked the game with ${s.sacks} sacks.`, 'team');
+    else if ((s.dint || 0) >= 2) addNews(L, `${pname(p)} picked off ${s.dint} passes.`, 'team');
+  }
+  for (const p of Object.values(L.players)) if (p.team === id && !p.isUser) { const a = (p.awards || []).find((x) => x.k === 'pow' && x.y === L.year && x.w === L.week + 1); if (a) addNews(L, `Your teammate ${fullName(p)} is the ${a.label}.`, 'team'); }
+}
 
 // ---------------- awards ----------------
 const AWARD_XP = { pow: 30, probowl: 60, allpro: 120, opoy: 120, dpoy: 120, mvp: 200, roty: 80, sb: 150 };

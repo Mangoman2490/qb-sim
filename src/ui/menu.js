@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 motion for all'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 hot takes'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -254,7 +254,8 @@ TABS.week = (box, arg) => {
       </div>
       <div>
         ${story ? `<div class="m-card" style="border-color:#ffcf3d;margin-bottom:10px"><span class="m-tag gold">Story</span><div style="font-weight:900;font-size:16px;margin:6px 0 4px">${esc(story.title)}</div><div class="m-small" style="line-height:1.4">${esc(story.text)}</div><div class="m-small" style="margin-top:8px"><b>Challenge:</b> ${esc(story.challenge.text)} <span class="m-muted">(+40 XP)</span></div></div>` : ''}
-        <div class="m-card"><h3 class="m-h3">Latest news</h3>${L.news.slice(0, 3).map(newsRow).join('')}</div>
+        ${(() => { const t = L.news.find((n) => n.kind === 'take' && n.year === L.year); return t ? `<div class="m-card" style="margin-bottom:10px;border-color:#ff7a3d"><span class="m-tag hot">Hot Take Tonight</span><div class="m-small" style="margin-top:6px;line-height:1.4;font-weight:700">${esc(t.text)}</div></div>` : ''; })()}
+        <div class="m-card"><h3 class="m-h3">Latest news</h3>${L.news.filter((n) => n.kind !== 'take').slice(0, 3).map(newsRow).join('')}</div>
       </div>
     </div>
     ${weekResultsHTML()}`;
@@ -276,7 +277,7 @@ function weekResultsHTML() {
     ${wk.filter((g) => g.result).map((g) => `<div class="m-small click" data-box="r:${L.schedule.indexOf(wk)}:${wk.indexOf(g)}" style="display:flex;gap:6px;align-items:center;${g.home === L.user.teamId || g.away === L.user.teamId ? 'color:#ffcf3d;font-weight:800' : ''}">${esc(LG.teamInfo(L, g.away).abbr)} ${g.result.as} <span class="m-muted">@</span> ${esc(LG.teamInfo(L, g.home).abbr)} ${g.result.hs}</div>`).join('')}
   </div></div>`;
 }
-const newsRow = (n) => `<div class="news"><div class="when">${typeof n.week === 'number' ? 'Wk ' + n.week : esc(n.week)}</div><div>${n.kind === 'story' ? '<span class="m-tag gold">Story</span> ' : n.kind === 'injury' ? '<span class="m-tag red">Injury</span> ' : n.kind === 'mvp' ? '<span class="m-tag blue">MVP</span> ' : n.kind === 'user' ? '<span class="m-tag green">You</span> ' : n.kind === 'award' ? '<span class="m-tag gold">Award</span> ' : n.kind === 'trade' ? '<span class="m-tag blue">Trade</span> ' : n.kind === 'buzz' ? '<span class="m-tag">Buzz</span> ' : ''}${esc(n.text)}</div></div>`;
+const newsRow = (n) => `<div class="news"><div class="when">${typeof n.week === 'number' ? 'Wk ' + n.week : esc(n.week)}</div><div>${n.kind === 'story' ? '<span class="m-tag gold">Story</span> ' : n.kind === 'injury' ? '<span class="m-tag red">Injury</span> ' : n.kind === 'mvp' ? '<span class="m-tag blue">MVP</span> ' : n.kind === 'user' ? '<span class="m-tag green">You</span> ' : n.kind === 'take' ? '<span class="m-tag hot">Hot take</span> ' : n.kind === 'team' ? '<span class="m-tag green">Your team</span> ' : n.kind === 'award' ? '<span class="m-tag gold">Award</span> ' : n.kind === 'trade' ? '<span class="m-tag blue">Trade</span> ' : n.kind === 'buzz' ? '<span class="m-tag">Buzz</span> ' : ''}${esc(n.text)}</div></div>`;
 
 TABS.schedule = (box) => {
   const me = L.user.teamId;
@@ -421,7 +422,16 @@ TABS.mvp = (box) => {
         <div class="odds">${LG.americanOdds(r.prob)}</div></div>`; }).join('') : '<div class="m-muted">The race starts after week 1.</div>'}
     <p class="m-small m-muted" style="margin-bottom:0">QBs are usually the favorites. A running back or receiver needs a historic season to break in.</p></div>`;
 };
-TABS.news = (box) => { box.innerHTML = `<div class="m-card">${L.news.map(newsRow).join('') || '<div class="m-muted">No news yet.</div>'}</div>`; };
+let newsFilter = 'all';
+TABS.news = (box) => {
+  const ti = LG.teamInfo(L, L.user.teamId); const me = L.players[L.user.pid];
+  const mine = (n) => ['user', 'team', 'take', 'story'].includes(n.kind) || n.text.includes(ti.name) || n.text.includes(ti.city) || n.text.includes(me.last);
+  const F = { all: ['All', () => true], mine: ['My team', mine], take: ['Hot takes', (n) => n.kind === 'take'], award: ['Awards', (n) => n.kind === 'award' || n.kind === 'mvp'] };
+  const list = L.news.filter(F[newsFilter][1]);
+  box.innerHTML = `<div class="tabs" style="margin-bottom:8px">${Object.entries(F).map(([k, [t]]) => `<button data-nf="${k}" class="${k === newsFilter ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="m-card">${list.map(newsRow).join('') || '<div class="m-muted">Nothing here yet.</div>'}</div>`;
+  on(box, '[data-nf]', (b) => { newsFilter = b.dataset.nf; TABS.news(box); });
+};
 TABS.qb = (box) => {
   const me = L.players[L.user.pid]; const a = L.user.attrs; const arch = ARCHETYPES.find((x) => x.id === L.user.archetype);
   const s = me.season; const car = me.career.reduce((acc, c) => { for (const k of ['gp', 'cmp', 'att', 'pyd', 'ptd', 'int']) acc[k] = (acc[k] || 0) + c[k]; return acc; }, {});

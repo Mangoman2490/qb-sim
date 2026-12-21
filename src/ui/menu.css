@@ -121,3 +121,4 @@ tr.click:active td, div.click:active { background: rgba(255,255,255,.08); }
 .m-modal { position: fixed; inset: 0; z-index: 60; background: rgba(5,8,12,.72); display: flex; align-items: center; justify-content: center;
   padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
 .m-modal > .m-card { background: #141a23; border-color: rgba(255,255,255,.14); box-shadow: 0 20px 60px rgba(0,0,0,.6); width: min(820px, 100%); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.m-tag.hot { background: #ff7a3d; color: #2a0f00; }
