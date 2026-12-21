@@ -619,13 +619,44 @@ function applyResult() {
   nextSnap();
 }
 // between plays: a running clock loses huddle time; at 0:00 the quarter ends
+// ---------------- timeouts: the coaches call them, using standard NFL late-half clock management ----------------
+// 3-min quarters: 2 per half (2-min: 1, 5-min: 3). Late in a half, a trailing or tied offense stops the clock after
+// plays that stay in bounds, a trailing defense uses its timeouts to get the ball back, and before halftime an offense
+// in scoring range saves time. Early in halves nobody burns one.
+function timeoutsPerHalf() { const q = GM.cfg.qLen || 3; return q <= 2 ? 1 : q >= 5 ? 3 : 2; }
+function resetTimeouts() { const n = timeoutsPerHalf(); GM.to = { me: n, opp: n }; }
+const lateWindow = () => Math.max(40, GM.Q * 0.42); // the "final two minutes", scaled to quarter length
+function myScoreNow() { return GM.my + (S.session.points - (GM.ptsSeen || 0)); }
+function coachTimeout() {
+  if (!GM || !GM.running || GM.clock <= 0 || !GM.to) return null;
+  const late = GM.q === 2 || GM.q >= 4; if (!late) return null;
+  const W = lateWindow(), diff = myScoreNow() - GM.opp;
+  if (GM.to.me > 0) {
+    if (GM.q >= 4 && diff <= 0 && GM.clock <= W) return 'me';                 // trailing or tied: stop the clock
+    if (GM.q === 2 && GM.clock <= W * 0.75 && S.ballOn >= 35) return 'me';     // points before the half
+  }
+  if (GM.to.opp > 0 && GM.q >= 4) {
+    if (diff > 0 && diff <= 16 && GM.clock <= W * 1.8) return 'opp';           // they need the ball back
+    if (diff === 0 && GM.clock <= W * 0.6 && Math.random() < 0.5) return 'opp';
+  }
+  return null;
+}
+function callTimeout(who) {
+  GM.to[who]--; GM.running = false;
+  const t = who === 'me' ? GM.cfg.me : GM.cfg.opp, n = GM.to[who];
+  sfx.whistle(0.1); updateScoreboard();
+  return [`TIMEOUT ${t.abbr}`, `${n ? n + ' left' : 'Last one'} this half · ${fmtClock(GM.clock)} ${qName(GM.q)}`];
+}
 function nextSnap() {
+  let toCall = null;
+  const who = coachTimeout(); if (who) toCall = callTimeout(who);
   if (GM && GM.running) {
     const twoMin = (GM.q === 2 || GM.q >= 4) && GM.clock < 120;
     GM.clock = Math.max(0, GM.clock - (twoMin ? 3 : 8));
   }
   if (GM && GM.clock <= 0) return periodExpired();
   setupPlay();
+  if (toCall) { showBanner(toCall[0], toCall[1]); S.bannerHold = 1.8; }
 }
 function forcedKick() {
   // 10-play cap: kick if in range, otherwise punt (never go for it)
@@ -1621,12 +1652,13 @@ function dressTeams(me, opp, home) {
 function startGame(cfg, onEnd) {
   const st = cfg.start || {};
   const Q = Math.round((cfg.qLen || 3) * 60);
-  GM = { cfg, onEnd, my: st.myScore || 0, opp: st.oppScore || 0, Q, q: 1, clock: Q, running: false, drive: 0,
+  GM = { cfg, onEnd, my: st.myScore || 0, opp: st.oppScore || 0, Q, q: 1, clock: Q, running: false, drive: 0, to: { me: 0, opp: 0 },
     totals: { cmp: 0, att: 0, pyd: 0, ptd: 0, int: 0, car: 0, ryd: 0, rtd: 0 }, final: false, label: cfg.label || '', next: null,
     firstRecv: Math.random() < 0.5 ? 'me' : 'opp' };
   // story games drop you into the middle of a game
   if (/4th/.test(st.label || '')) GM.q = 4; else if (/3rd/.test(st.label || '')) GM.q = 3;
   if (cfg.start) GM.firstRecv = GM.q >= 3 ? 'opp' : 'me';
+  resetTimeouts();
   if (cfg.attrs) for (const k of Object.keys(QB)) if (cfg.attrs[k] != null) QB[k] = cfg.attrs[k];
   if (cfg.difficulty && DIFF[cfg.difficulty]) difficulty = cfg.difficulty;
   resize();
@@ -1640,6 +1672,7 @@ function startGame(cfg, onEnd) {
   if (cfg.resume) { // picking a game back up from its halftime save
     const h = cfg.resume;
     Object.assign(GM, { my: h.my, opp: h.opp, q: 3, clock: Q, totals: { ...GM.totals, ...h.totals }, firstRecv: h.recv2 === 'me' ? 'opp' : 'me' });
+    resetTimeouts();
     updateScoreboard();
     if (h.recv2 === 'opp') { S.phase = 'driveover'; showPresnapUI(false); return oppPossession(25, `Second half. ${cfg.opp.city} gets the ball first.`); }
     showBanner('Second half', `${cfg.me.abbr} ${GM.my} - ${GM.opp} ${cfg.opp.abbr}`); S.bannerHold = 2.6;
@@ -1657,9 +1690,10 @@ let sbKey = '';
 function updateScoreboard() {
   const el = document.getElementById('score'); if (!GM) { el.style.display = 'none'; sbKey = ''; return; }
   el.style.display = '';
-  const key = `${GM.my}|${GM.opp}|${GM.q}|${Math.ceil(GM.clock)}|${GM.running}`;
+  const key = `${GM.my}|${GM.opp}|${GM.q}|${Math.ceil(GM.clock)}|${GM.running}|${GM.to ? GM.to.me + '' + GM.to.opp : ''}`;
   if (key === sbKey) return; sbKey = key;
-  el.innerHTML = `<b style="color:${GM.cfg.me.c1 === '#000000' ? '#fff' : ''}">${GM.cfg.me.abbr}</b> ${GM.my} <span>–</span> ${GM.opp} <b>${GM.cfg.opp.abbr}</b><small>${GM.label ? GM.label + ' · ' : ''}${qName(GM.q)} <i class="gclock${GM.running ? ' run' : ''}">${fmtClock(GM.clock)}</i></small>`;
+  const dots = (n) => GM.to ? `<i class="tod">${'●'.repeat(Math.max(0, n))}${'○'.repeat(Math.max(0, timeoutsPerHalf() - n))}</i>` : '';
+  el.innerHTML = `<b style="color:${GM.cfg.me.c1 === '#000000' ? '#fff' : ''}">${GM.cfg.me.abbr}</b>${dots(GM.to?.me)} ${GM.my} <span>–</span> ${GM.opp} ${dots(GM.to?.opp)}<b>${GM.cfg.opp.abbr}</b><small>${GM.label ? GM.label + ' · ' : ''}${qName(GM.q)} <i class="gclock${GM.running ? ' run' : ''}">${fmtClock(GM.clock)}</i></small>`;
 }
 // called between your plays when the clock hits 0:00
 function periodExpired() {
@@ -1689,6 +1723,13 @@ function simOppDrive(start = 25) {
 }
 function oppPossession(start, note = '') {
   const res = simOppDrive(start);
+  // late in a half, timeouts shave time off their drive: theirs if they're behind, yours if you are
+  if (GM.to && (GM.q === 2 || GM.q >= 4) && GM.clock - res.time < lateWindow() * 1.3) {
+    const diff = GM.my - GM.opp; const tos = [];
+    if (GM.to.opp > 0 && (diff >= 0 || GM.q === 2) && res.pts) { const n = Math.min(GM.to.opp, res.kind === 'td' ? 2 : 1); GM.to.opp -= n; res.time = Math.max(20, res.time - n * 22); tos.push(`${GM.cfg.opp.abbr} used ${n} timeout${n > 1 ? 's' : ''}`); }
+    if (GM.to.me > 0 && GM.q >= 4 && diff < 0) { const n = GM.to.me; GM.to.me = 0; res.time = Math.max(20, res.time - n * 25); tos.push(`your coach used ${n} timeout${n > 1 ? 's' : ''} to save time`); }
+    if (tos.length) note = [note, tos.join(' · ')].filter(Boolean).join(' ');
+  }
   // their drive runs the clock; it can roll into the next quarter or run out the half
   let left = res.time, cut = false;
   while (left > 0) {
@@ -1783,13 +1824,13 @@ function boundary(next) {
   if (GM.clock <= 0) {
     if (GM.q === 1 || GM.q === 3) { GM.q++; GM.clock = GM.Q; }
     else if (GM.q === 2) {
-      GM.q = 3; GM.clock = GM.Q;
+      GM.q = 3; GM.clock = GM.Q; resetTimeouts();
       const recv2 = GM.firstRecv === 'me' ? 'opp' : 'me';
       GM.cfg.onHalftime?.({ my: GM.my, opp: GM.opp, totals: { ...GM.totals }, recv2 }); // the career saves here
       return interCard('Halftime', `${GM.cfg.me.abbr} ${GM.my}, ${GM.cfg.opp.abbr} ${GM.opp}. ${recv2 === 'me' ? 'You get the ball to start the second half.' : GM.cfg.opp.city + ' gets the ball to start the second half.'}`, 'Second half', () => possession(recv2, 25));
     } else if (GM.my !== GM.opp || (GM.q >= 5 && !GM.cfg.playoff)) return finalCard();
     else {
-      GM.q = GM.q >= 5 ? GM.q + 1 : 5; GM.clock = GM.Q;
+      GM.q = GM.q >= 5 ? GM.q + 1 : 5; GM.clock = GM.Q; GM.to = { me: 1, opp: 1 };
       const w = Math.random() < 0.5 ? 'me' : 'opp';
       return interCard('Overtime', `Tied ${GM.my}-${GM.opp}. Next score wins. ${w === 'me' ? 'You won the toss.' : GM.cfg.opp.city + ' won the toss.'}`, 'Overtime', () => possession(w, 25));
     }
@@ -1952,4 +1993,4 @@ if (celeQ) {
   document.title = 'CELE ' + (S.result && S.result.type) + ' td=' + !!(S.result && S.result.td);
   syncMeshes(0); S.paused = true;
 }
-window.QBSIM = { S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };
+window.QBSIM = { gm: () => GM, S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };
