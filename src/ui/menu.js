@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 named plays'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 mvp board'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -416,7 +416,7 @@ TABS.leaders = (box) => {
   on(box, '[data-lt]', (b) => { leadTab = b.dataset.lt; TABS.leaders(box); });
 };
 TABS.mvp = (box) => {
-  const rows = LG.mvpScores(L).slice(0, 8); const prev = L.mvpPrev || [];
+  const rows = LG.mvpScores(L).slice(0, 12); const prev = L.mvpPrev || [];
   const line = (p) => { const s = p.season; return p.pos === 'QB' ? `${s.pyd} yds · ${s.ptd} TD · ${s.int} INT` : p.pos === 'RB' ? `${s.ryd} rush yds · ${s.rtd + s.rectd} TD` : ['WR', 'TE'].includes(p.pos) ? `${s.rec} rec · ${s.yds} yds · ${s.rectd} TD` : `${s.sacks} sacks · ${s.dint} INT`; };
   box.innerHTML = `<div class="m-card"><h3 class="m-h3">MVP ladder · odds to win</h3>
     ${rows.length ? rows.map((r, i) => { const p = L.players[r.id]; const pi = prev.indexOf(r.id); const mv = pi < 0 ? 'NEW' : pi > i ? '▲' : pi < i ? '▼' : '–';

@@ -422,17 +422,25 @@ export function mvpScores(L) {
     const s = p.season, w = wins[p.team] || 0;
     let score;
     if (p.pos === 'QB') score = s.pyd / 260 + s.ptd * 1.0 - s.int * 1.4 + s.ryd / 120 + s.rtd + w * 1.6;
-    else if (p.pos === 'RB') score = ((s.ryd + s.yds) / 110 + (s.rtd + s.rectd) * 0.9 + w * 0.8) * 0.62;
-    else if (p.pos === 'WR' || p.pos === 'TE') score = (s.yds / 100 + s.rectd * 0.9 + w * 0.6) * 0.6;
-    else score = (s.sacks * 0.8 + s.dint * 1.3 + w * 0.5) * 0.45;
+    else if (p.pos === 'RB') score = ((s.ryd + s.yds) / 110 + (s.rtd + s.rectd) * 0.9 + w * 0.8) * 0.74;
+    else if (p.pos === 'WR' || p.pos === 'TE') score = (s.yds / 100 + s.rectd * 0.9 + w * 0.6) * 0.72;
+    else score = (s.sacks * 1.0 + s.dint * 1.4 + w * 0.5) * 0.62;
     rows.push({ id: p.id, score });
   }
   rows.sort((a, b) => b.score - a.score);
-  const top = rows.slice(0, 12);
+  // like real odds boards: mostly QBs, but the best RB, receiver and defender always get a line (usually a long one)
+  const top = rows.slice(0, 9);
+  const grp = (pos) => rows.find((r) => pos.includes(L.players[r.id].pos));
+  for (const r of [grp(['RB']), grp(['WR', 'TE']), grp(['EDGE', 'LB', 'CB', 'S'])]) if (r && !top.includes(r)) top.push(r);
+  top.sort((a, b) => b.score - a.score);
   const left = L.phase === 'regular' ? L.schedule.length - L.week : 0;
   const T = 1.3 + 5 * (left / Math.max(1, L.settings.seasonLen));
   const ex = top.map((r) => Math.exp((r.score - top[0].score) / T)); const sum = ex.reduce((a, b) => a + b, 0) || 1;
-  return top.map((r, i) => ({ ...r, prob: ex[i] / sum }));
+  let out = top.map((r, i) => ({ ...r, prob: ex[i] / sum }));
+  // the market always gives the best non-QBs a real (long) price, scaled by how big their season is
+  out = out.map((r) => L.players[r.id].pos === 'QB' ? r : { ...r, prob: Math.max(r.prob, 0.008 + 0.03 * clamp(r.score / (top[0].score || 1), 0, 1)) });
+  const tot = out.reduce((a, r) => a + r.prob, 0);
+  return out.map((r) => ({ ...r, prob: r.prob / tot })).sort((a, b) => b.prob - a.prob);
 }
 export function americanOdds(p) {
   p = clamp(p, 0.004, 0.97);
