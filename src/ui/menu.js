@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 NFL names'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 super bowl'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -88,7 +88,7 @@ SCREENS.newCareer = () => {
   const steps = ['Your QB', 'Play style', 'College', 'League setup'];
   const s = screen(`${header('New career', 'home')}
     <div class="m-row m-small" style="margin:-4px 0 8px 50px;gap:14px">${steps.map((t, i) => `<span style="font-weight:800;${i === NC.step ? 'color:#ffcf3d' : 'opacity:.45'}">${i + 1}. ${t}</span>`).join('')}</div>
-    <div class="m-grow m-scroll" id="ncBody"></div>
+    <div class="m-grow m-scroll" id="ncBody" style="display:flex;flex-direction:column;padding:4px"></div>
     <div class="m-row" style="justify-content:flex-end;margin-top:8px">
       ${NC.step > 0 ? '<button class="m-btn" id="ncPrev">Back</button>' : ''}
       <button class="m-btn gold" id="ncNext">${NC.step === 3 ? 'Enter the draft' : 'Next'}</button>
@@ -101,7 +101,7 @@ SCREENS.newCareer = () => {
       <div style="flex:1"><h3 class="m-h3">Last name</h3><input class="m-input" id="l" maxlength="16" value="${esc(NC.last)}" placeholder="Last"></div></div>
       <p class="m-muted" style="max-width:560px">This is your quarterback for the whole career. Everyone else in the league gets a generated name. You can rename any team or player later in the Team Editor.</p>`;
   } else if (NC.step === 1) {
-    body.innerHTML = `<div class="m-grid" style="grid-template-columns:repeat(3,1fr)">${ARCHETYPES.map((a) => `
+    body.innerHTML = `<div class="m-grid" style="grid-template-columns:repeat(3,1fr);margin:auto 0;gap:14px">${ARCHETYPES.map((a) => `
       <div class="m-card click ${NC.archetype === a.id ? 'sel' : ''}" data-arch="${a.id}">
         <div style="font-size:20px;font-weight:900;margin-bottom:4px">${a.name}</div>
         <div class="m-muted m-small" style="min-height:44px">${a.blurb}</div>

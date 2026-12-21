@@ -329,7 +329,7 @@ function seeds(L, conf) {
   const rest = sortTeams(L.teams.filter((t) => t.conf === conf && !winners.includes(t))).slice(0, 3);
   return [...winners, ...rest].map((t) => t.id);
 }
-const ROUNDS = ['Wild Card', 'Divisional', 'Conference Title', 'Championship'];
+const ROUNDS = ['Wild Card', 'Divisional', 'Conference Title', 'Super Bowl'];
 function startPlayoffs(L) {
   L.mvpFinal = mvpScores(L)[0]?.id || null; // the award is regular season only
   L.phase = 'playoffs';
@@ -528,7 +528,7 @@ function finishSeason(L, champ) {
     if (!p.team) continue; const s = p.season;
     check('pyd', 'Passing yards', p, s.pyd); check('ptd', 'Passing TDs', p, s.ptd); check('ryd', 'Rushing yards', p, s.ryd); check('yds', 'Receiving yards', p, s.yds); check('sacks', 'Sacks', p, s.sacks);
   }
-  addNews(L, `${teamLabel(L, champ)} win the ${L.year} Championship!`, 'season');
+  addNews(L, `${teamLabel(L, champ)} win Super Bowl ${L.year}!`, 'season');
   if (mp) addNews(L, `${fullName(mp)} (${mp.pos}, ${teamInfo(L, mp.team).abbr}) is the ${L.year} MVP.`, 'mvp');
 }
 

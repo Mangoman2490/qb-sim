@@ -280,6 +280,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || /[?&]sw\b
   }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadSW) return; // first install: nothing to refresh
+    // in the menus: just load the new version; mid-game: offer a button so a drive isn't lost
+    if (!document.body.classList.contains('mode-game')) { location.reload(); return; }
     const b = document.getElementById('updBtn'); b.style.display = 'block'; b.onclick = () => location.reload();
   });
 }
