@@ -259,7 +259,7 @@ S.drive = newDriveStats();
 function setupPlay() {
   const L = losZ();
   for (const e of REPLAY_ENTS) { e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
-  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.qbJog = false; S.flea = null; S.boot = 0;
+  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
   S.yaw = 0;
@@ -1240,10 +1240,11 @@ for (const k of ['RB', 'X', 'H', 'Y', 'Z']) {
 }
 const gearEl = document.getElementById('gear');
 // ---------------- pre-snap motion (Knowledge 6+): an outside receiver jogs in toward the QB and back ----------------
-// In man coverage his defender runs with him; in zone nobody follows. At Knowledge 8+ the QB calls out what he saw.
+// Below Knowledge 6 it's offered on about 40% of plays (one receiver); at 6+ on every play. In man coverage his defender runs with him; in zone nobody follows. At Knowledge 8+ the QB calls out what he saw.
 const MOTION_KNOWLEDGE = 6;
 function canMotion(k) {
-  if (S.phase !== 'presnap' || S.motion || QB.knowledge < MOTION_KNOWLEDGE || (k !== 'X' && k !== 'Z')) return false;
+  if (S.phase !== 'presnap' || S.motion || (k !== 'X' && k !== 'Z')) return false;
+  if (QB.knowledge < MOTION_KNOWLEDGE && S.motionOffer !== k) return false; // below 6: only offered on some plays
   const rt = PLAYS[S.playIdx].routes[k]; return !!rt && rt !== 'block';
 }
 function startMotion(k) {
