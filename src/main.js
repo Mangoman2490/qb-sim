@@ -69,7 +69,9 @@ function resize() {
   camera.aspect = w / h;
   const hf = THREE.MathUtils.degToRad(baseHFov());
   let vf = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hf / 2) / camera.aspect));
-  camera.fov = Math.min(118, Math.max(50, vf));
+  // tall phone screens: cap the up-down view so the field fills the screen instead of a thin band under lots of sky
+  // (receivers wide outside the view get edge buttons). Vision widens it.
+  camera.fov = Math.max(50, Math.min(vf, 86 + QB.vision * 2));
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
 }
@@ -1730,6 +1732,8 @@ if (preAt > 0) {
   for (let i = 0; i < preAt * 60; i++) { syncMeshes(1 / 60); }
   updateArms(1);
   S.paused = true;
+  const hp = new URLSearchParams(location.search).get('home'); // ?home=PIT: view that team's stadium
+  if (hp) import('./league/data.js').then(({ TEAMS }) => { const t = TEAMS.find((x) => x.id === hp); if (t) dressTeams(t, TEAMS.find((x) => x.id !== hp), true); });
 }
 
 // test/debug hooks
