@@ -290,9 +290,18 @@ export function pregame(L) {
     start: story && story.start ? story.start : null,
     label: L.phase === 'playoffs' ? L.playoffs.roundName : `Week ${L.week + 1}`,
     playoff: L.phase === 'playoffs',
+    names: offenseNames(L, me),
   };
 }
 
+// names for the in-game receivers: X/Z = top two WRs, Y = TE, RB, H = a slot receiver (kept per team)
+function offenseNames(L, id) {
+  const t = L.teams.find((x) => x.id === id);
+  const nm = (p) => p && { first: p.first, last: p.last, pos: p.pos };
+  const wr = teamStars(L, id).filter((p) => p.pos === 'WR' && !p.inj).sort((a, b) => b.rating - a.rating);
+  if (!t.slot) t.slot = { first: pick(FIRST), last: pick(LAST), pos: 'WR' };
+  return { X: nm(wr[0]), Z: nm(wr[1]), Y: nm(activeAt(L, id, 'TE')), RB: nm(activeAt(L, id, 'RB')), H: t.slot };
+}
 // res = { myScore, oppScore, line: {cmp, att, pyd, ptd, int, car, ryd, rtd} }
 export function finishUserGame(L, res) {
   const g = userGameThisWeek(L); const me = L.user.teamId;

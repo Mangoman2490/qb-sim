@@ -459,6 +459,7 @@ function launchBall() {
   S.ballFlight = { from, to, T, t0: S.t, vy, target: label, lob, short };
   r.state = 'adjust'; r.adjustTo = { x: to.x, z: to.z };
   S.drive.att++; sfx.throw();
+  if (GM) gameLine(label).tg++;
 }
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 
@@ -507,6 +508,35 @@ function handoff() {
 }
 
 // ---------------- results ----------------
+// ---------------- who made the play: names and game totals for the result call ----------------
+const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+function gameLine(label) { const G2 = (GM.lines ||= {}); return G2[label] || (G2[label] = { tg: 0, rec: 0, yds: 0, td: 0, car: 0, ryd: 0, rtd: 0 }); }
+function playerName(label, short = false) {
+  const n = GM && GM.cfg.names && GM.cfg.names[label];
+  if (!n) return label === 'RB' ? 'the back' : label;
+  return short ? n.last : `${n.first} ${n.last}`;
+}
+const pickOne = (a) => a[(Math.random() * a.length) | 0];
+const yd = (n) => `${n} yard${Math.abs(n) === 1 ? '' : 's'}`;
+function resultCall(res) {
+  const lab = res.label, nm = playerName(lab), sh = playerName(lab, true), y = res.yards;
+  const named = !!(GM && GM.cfg.names && GM.cfg.names[lab]);
+  if (res.type === 'catch') {
+    const g = GM ? gameLine(lab) : null;
+    if (g) { g.rec++; g.yds += y; if (res.td) g.td++; }
+    const tally = !(g && named) ? '' : g.rec === 1 ? `first catch today${g.tg > 1 ? ` (${g.tg} targets)` : ''}` : `${ORD(g.rec)} catch · ${g.tg} targets · ${g.yds} yds`;
+    if (res.td) return ['TOUCHDOWN!', [pickOne([`${nm} hauls it in from ${y} out`, `${nm} with the ${y}-yard score`, `${nm} finds the end zone from ${y}`, `${sh} gets in! ${yd(y)}`]), g && g.td > 1 ? `his ${ORD(g.td)} TD today` : tally].filter(Boolean).join(' · ')];
+    if (res.yards >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', [y >= 20 ? pickOne([`${nm} breaks loose for ${y}`, `${nm} takes it ${y} yards`]) : `${nm} moves the chains, ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+    return [(y >= 0 ? '+' : '') + y + ' YDS', [y <= 0 ? `${nm} stopped ${y < 0 ? 'for a loss' : 'at the line'}` : `${nm} for ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+  }
+  // runs
+  const g = GM ? gameLine(lab) : null;
+  if (g) { g.car++; g.ryd += y; if (res.td) g.rtd++; }
+  const tally = !(g && named) || g.car === 1 ? '' : `${g.car} carries, ${g.ryd} yds today`;
+  if (res.td) return ['TOUCHDOWN!', [pickOne([`${nm} punches it in from ${y}`, `${nm} walks in, ${yd(y)}`, `${sh} breaks the plane!`]), tally].filter(Boolean).join(' · ')];
+  if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', [y >= 20 ? `${nm} bursts through for ${y}` : `${nm} picks up the first, ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+  return [(y >= 0 ? '+' : '') + y + ' YDS', [y < 0 ? `${nm} dropped for a loss` : y === 0 ? `${nm} stuffed at the line` : `${nm} for ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+}
 function endPlay(res) {
   if (S.result) return;
   if (res.type === 'int') return startIntReturn(res.by);
@@ -518,10 +548,14 @@ function endPlay(res) {
     const yds = Math.round(L - res.z);
     res.yards = Math.max(-99, Math.min(yds, 100 - S.ballOn));
     if (res.type === 'catch') S.drive.passYds += res.yards; else S.drive.rushYds += res.yards;
-    if (S.ballOn + res.yards >= 100) { res.td = true; big = 'TOUCHDOWN!'; small = res.type === 'catch' ? `${res.label} takes it in` : 'Into the end zone'; }
-    else if (res.yards >= S.toGo) { big = 'FIRST DOWN'; small = `${res.label} for ${res.yards} yds`; }
-    else { big = (res.yards >= 0 ? '+' : '') + res.yards + ' YDS'; small = res.type === 'catch' ? `Complete to ${res.label}` : `${res.label} run`; }
-  } else if (res.type === 'inc') { big = 'INCOMPLETE'; small = res.why || ''; res.yards = 0; }
+    if (S.ballOn + res.yards >= 100) res.td = true;
+    [big, small] = resultCall(res);
+    if (res.oob && !res.td) small += ' · out of bounds';
+  } else if (res.type === 'inc') {
+    big = 'INCOMPLETE'; res.yards = 0;
+    const tg = S.ballFlight && S.ballFlight.target;
+    small = [res.why || '', tg && !S.ballFlight.away ? `intended for ${playerName(tg)}` : ''].filter(Boolean).join(' · ');
+  }
   else if (res.type === 'int') { big = 'INTERCEPTED'; small = 'Defense takes it away'; S.drive.int++; }
   else if (res.type === 'sack') {
     res.yards = Math.round(L - S.qb.z); big = 'SACKED'; small = `${res.yards} yds`; S.drive.sacks++;
