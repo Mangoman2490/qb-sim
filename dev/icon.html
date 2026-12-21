@@ -1,0 +1,17 @@
+<!doctype html><html><body style="margin:0;background:#000"><canvas id="c" width="512" height="512"></canvas><script>
+const g=document.getElementById('c').getContext('2d');
+// field background
+const bg=g.createLinearGradient(0,0,0,512);bg.addColorStop(0,'#1f7a3a');bg.addColorStop(1,'#0f4d24');g.fillStyle=bg;g.fillRect(0,0,512,512);
+g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=6;for(let y=40;y<512;y+=72){g.beginPath();g.moveTo(0,y);g.lineTo(512,y);g.stroke();}
+// football
+g.save();g.translate(256,212);g.rotate(-0.55);
+g.beginPath();g.ellipse(0,0,168,98,0,0,Math.PI*2);const fb=g.createRadialGradient(-40,-40,10,0,0,180);fb.addColorStop(0,'#a8572a');fb.addColorStop(1,'#5e2a10');g.fillStyle=fb;g.fill();
+g.lineWidth=8;g.strokeStyle='#3a1806';g.stroke();
+g.strokeStyle='#fff';g.lineWidth=10;g.lineCap='round';g.beginPath();g.moveTo(-70,0);g.lineTo(70,0);g.stroke();
+g.lineWidth=8;for(let x=-52;x<=52;x+=26){g.beginPath();g.moveTo(x,-20);g.lineTo(x,20);g.stroke();}
+g.lineWidth=9;g.beginPath();g.moveTo(-138,-44);g.quadraticCurveTo(-150,0,-138,44);g.stroke();g.beginPath();g.moveTo(138,-44);g.quadraticCurveTo(150,0,138,44);g.stroke();
+g.restore();
+// text
+g.font='900 100px "Arial Black",Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';
+g.lineJoin='round';g.lineWidth=18;g.strokeStyle='#0d1117';g.strokeText("QB SIM",256,422);g.fillStyle='#ffcf3d';g.fillText("QB SIM",256,422);
+</script></body></html>

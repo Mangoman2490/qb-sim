@@ -1,0 +1,36 @@
+<!doctype html><html><body><pre id="o"></pre><script type="module">
+window.onerror = (m, f, l) => { document.getElementById('o').textContent += '\nERR ' + m + ' @' + l; };
+import * as LG from '../src/league/league.js';
+const out = []; const log = (s) => out.push(s);
+try {
+const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Passer', archetype: 'gunslinger', college: 'SJSU', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'top3' });
+const opts = LG.draftOptions(L); log('draft options ' + JSON.stringify(opts));
+LG.signWithTeam(L, opts[0].id, 3, opts[0].pick); LG.createRival(L, opts[0].pick); LG.startSeason(L);
+log('team ' + L.user.teamId + ' starter=' + L.user.starter + ' stories=' + L.stories.map(s => s.week + ':' + s.kind).join(','));
+for (let season = 0; season < 2; season++) {
+  let guard = 0, played = 0;
+  while (L.phase !== 'offseason' && guard++ < 40) {
+    if (LG.userPlaysThisWeek(L)) {
+      const pg = LG.pregame(L);
+      const my = pg.start ? pg.start.myScore + 7 : 24, opp = pg.start ? pg.start.oppScore : 17;
+      const r = LG.finishUserGame(L, { myScore: my, oppScore: opp, line: { cmp: 20, att: 30, pyd: 250, ptd: 2, int: 1 } });
+      played++;
+    }
+    LG.simRestOfWeek(L);
+  }
+  const me = L.players[L.user.pid];
+  log(`season ${L.year}: phase=${L.phase} userGames=${played} starter=${L.user.starter} level=${L.user.level} pts=${L.user.points} season=${JSON.stringify(me.season)}`);
+  log('champ ' + JSON.stringify(L.history.champions[0]) + ' mvp ' + JSON.stringify(L.history.mvps[0]));
+  const st = LG.standings(L); log('AFC East ' + st['AFC East'].map(t => t.id + ' ' + t.w + '-' + t.l).join(', '));
+  log('MVP odds ' + LG.mvpScores(L).slice(0, 4).map(r => L.players[r.id].pos + ' ' + LG.americanOdds(r.prob)).join(' | '));
+  log('pass leader ' + LG.leaders(L, 'pyd', ['QB'], 1).map(p => p.season.pyd + ' yds ' + p.season.ptd + ' td')[0]);
+  log('news sample: ' + L.news.slice(0, 6).map(n => n.text).join(' || '));
+  const r = LG.runOffseason(L); log('offseason expired=' + r.expired + ' offers=' + LG.offers(L).join(','));
+  if (season === 0) { LG.changeTeam(L, LG.offers(L)[0], 2); }
+  LG.startSeason(L);
+  log('new season stories ' + L.stories.filter(s => s.year === L.year).map(s => s.week + ':' + s.kind).join(','));
+}
+log('save size KB ' + Math.round(JSON.stringify(L).length / 1024));
+} catch (e) { log('EXC ' + e.stack); }
+document.getElementById('o').textContent = out.join('\n');
+</script></body></html>

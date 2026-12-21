@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base href="./">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d1117">
+<title>QB Sim</title>
+<meta name="apple-mobile-web-app-title" content="QB Sim">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icons/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<style>
+  :root { --ink: #0d1117; --panel: rgba(13,17,23,0.78); --accent: #ffcf3d; --blue: #3d8bff; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--ink); overflow: hidden; overscroll-behavior: none;
+    font-family: -apple-system, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif; color: #fff;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  #vignette { position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 78% 64% at 50% 46%, transparent 62%, rgba(0,0,0,0.55) 100%); }
+  /* helmet POV: dark shell edge + out-of-focus facemask bars (pure decoration, never blocks taps) */
+  #helmetRim { position: fixed; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(to bottom, rgba(4,5,7,.92) 0%, rgba(4,5,7,.55) 4%, transparent 10%),
+      radial-gradient(ellipse 74% 66% at 50% 45%, transparent 66%, rgba(6,8,11,.72) 84%, rgba(3,4,6,.97) 98%); }
+  #facemask { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; filter: blur(3px); opacity: .92; }
+  .no-helmet #helmetRim, .no-helmet #facemask { display: none; }
+  #hit { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s;
+    background: radial-gradient(ellipse at center, rgba(200,0,0,0.0) 30%, rgba(170,0,0,0.65) 100%); }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  /* only real controls take taps; labels, banners and the points pill never block them */
+  #hud .rb, #hud button, #hud #card, #hud .overlay.show { pointer-events: auto; }
+  #hud .rb * { pointer-events: none; }
+
+  #top { position: absolute; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top) + 8px) 14px 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(to bottom, rgba(13,17,23,0.85), rgba(13,17,23,0)); pointer-events: none; }
+  #top * { pointer-events: none; }
+  .tblock { min-width: 74px; }
+  .tlabel { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; opacity: .7; }
+  .tval { font-size: 18px; font-weight: 800; }
+  #dd { text-align: center; }
+  #dd .tval { font-size: 22px; }
+  #clockBlock { text-align: right; }
+  #playclock.low { color: #ff5a4d; }
+  .pbar { display: inline-block; width: 4px; height: 14px; background: #fff; border-radius: 1px; margin: 0 2px; }
+  #gear { position: absolute; top: calc(env(safe-area-inset-top) + 58px); right: 12px; width: 38px; height: 38px;
+    border-radius: 12px; border: 0; background: var(--panel); color: #fff; font-size: 14px; font-weight: 900; letter-spacing: -1px; }
+
+  .rb { position: absolute; left: 0; top: 0; width: 50px; height: 50px; margin: -25px 0 0 -25px; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.85); background: rgba(40,44,52,0.82); color: #fff;
+    font-weight: 900; font-size: 17px; display: flex; align-items: center; justify-content: center;
+    touch-action: none; will-change: transform; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+  .rb.wide { width: 62px; border-radius: 26px; margin-left: -31px; }
+  .rb.edge::after { content: ''; position: absolute; top: 50%; width: 0; height: 0; margin-top: -7px;
+    border: 7px solid transparent; }
+  .rb.edge.left::after { left: -15px; border-right-color: rgba(255,255,255,.9); }
+  .rb.edge.right::after { right: -15px; border-left-color: rgba(255,255,255,.9); }
+  .rb.charging { background: rgba(70,74,84,0.92); transform-origin: center; }
+  .rb::before { content: ''; position: absolute; inset: -12px; border-radius: 50%; }
+  .rb .ring { position: absolute; inset: -8px; border-radius: inherit; border: 3px solid var(--accent);
+    opacity: 0; transition: opacity .1s; }
+  .rb.charging .ring { opacity: 1; }
+  .rb.dim { opacity: .55; }
+  .rb.hidden { display: none; }
+
+  #card { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); width: 52%;
+    max-width: 260px; background: #f7f7f5; color: #111; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  #card h3 { margin: 0; padding: 9px 12px 6px; font-size: 17px; font-weight: 800; }
+  #card canvas { display: block; width: 100%; }
+  #actions { position: absolute; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 14px); width: 40%;
+    display: flex; flex-direction: column; gap: 10px; }
+  .btn { border: 0; border-radius: 14px; padding: 15px 10px; font-size: 18px; font-weight: 800; color: #fff;
+    box-shadow: 0 4px 0 rgba(0,0,0,.25), 0 6px 18px rgba(0,0,0,.3); font-family: inherit; }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.25); }
+  .btn.audible { background: linear-gradient(#5c6b80, #3e4a5c); }
+  .btn.snap { background: linear-gradient(#ffd75a, #f0a81c); color: #3a2400; }
+  .btn.ghost { background: rgba(255,255,255,0.12); }
+  .btn[disabled] { opacity: .4; }
+
+  #banner { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%) scale(.9); text-align: center;
+    opacity: 0; transition: opacity .18s, transform .18s; pointer-events: none !important; }
+  #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  #banner .big { font-size: 38px; font-weight: 900; letter-spacing: .02em; text-shadow: 0 3px 14px rgba(0,0,0,.6); }
+  #banner .small { font-size: 16px; font-weight: 700; opacity: .9; text-shadow: 0 2px 8px rgba(0,0,0,.7); margin-top: 4px; }
+
+  .overlay { position: absolute; inset: 0; background: rgba(5,8,12,0.72); display: none; align-items: flex-end;
+    justify-content: center; padding: 16px 12px calc(env(safe-area-inset-bottom) + 16px); }
+  .overlay.show { display: flex; }
+  .sheet { width: 100%; max-width: 460px; background: #161b22; border-radius: 20px; padding: 16px; }
+  .sheet h2 { margin: 0 0 4px; font-size: 22px; }
+  .sheet p { margin: 0 0 12px; opacity: .75; font-size: 14px; }
+  .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .opt { background: #f7f7f5; color: #111; border-radius: 12px; overflow: hidden; border: 0; padding: 0; text-align: left; font-family: inherit; }
+  .opt h4 { margin: 0; padding: 8px 10px 4px; font-size: 14px; font-weight: 800; }
+  .opt canvas { width: 100%; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 14px; }
+  .stat { background: #0d1117; border-radius: 12px; padding: 10px; text-align: center; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { font-size: 11px; opacity: .65; text-transform: uppercase; letter-spacing: .08em; }
+  .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 14px; }
+  .seg button { padding: 10px 4px; border-radius: 10px; border: 0; background: #0d1117; color: #fff; font-weight: 700; font-family: inherit; font-size: 13px; }
+  .seg button.on { background: var(--accent); color: #2a1c00; }
+  .row { display: flex; gap: 10px; }
+  .row .btn { flex: 1; }
+  #handBtn { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 70px); transform: translateX(-50%);
+    width: 62%; max-width: 300px; padding: 20px 10px; font-size: 22px; display: none; touch-action: none; }
+  #handBtn.show { display: block; }
+  #awayBtn { position: absolute; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 24px); padding: 12px 16px; font-size: 15px;
+    display: none; touch-action: none; background: rgba(20,24,30,.78); border: 1px solid rgba(255,255,255,.25); }
+  #awayBtn.show { display: block; }
+  #pts { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 62px); transform: translateX(-50%);
+    pointer-events: none !important; opacity: 0; transition: opacity .15s; }
+  #pts.show { opacity: 1; }
+  #pts .pill { background: linear-gradient(#ffe27a, #f5b417); color: #2a1a00;
+    border-radius: 14px; padding: 4px 11px 5px; font-weight: 900; font-size: 20px; white-space: nowrap;
+    box-shadow: 0 4px 14px rgba(0,0,0,.4); display: flex; align-items: baseline; gap: 5px; }
+  #pts .pill small { font-size: 10px; letter-spacing: .1em; opacity: .75; }
+  #pts.tick .pill { animation: ptsTick .22s ease-out; }
+  #pts.td .pill { background: linear-gradient(#7dffb0, #19c46a); color: #002a12; font-size: 26px; }
+  @keyframes ptsTick { 0% { transform: scale(1.25); } 100% { transform: scale(1); } }
+  #rotate { position: fixed; inset: 0; background: var(--ink); display: none; align-items: center; justify-content: center;
+    text-align: center; padding: 30px; font-size: 18px; z-index: 10; }
+  @media (orientation: landscape) and (max-height: 500px) { .mode-game #rotate { display: flex; } }
+  #score { position: absolute; left: 12px; top: calc(env(safe-area-inset-top) + 58px); background: var(--panel); border-radius: 12px;
+    padding: 6px 10px; font-size: 15px; font-weight: 800; pointer-events: none; }
+  #score span { opacity: .5; margin: 0 3px; } #score small { display: block; font-size: 10px; opacity: .7; font-weight: 700; letter-spacing: .05em; }
+
+  /* game clock in the scoreboard */
+  #score .gclock { font-style: normal; font-variant-numeric: tabular-nums; }
+  #score .gclock.run { color: #ffcf3d; }
+  /* max-Knowledge pressure alert: red glow on the side the rush is coming from */
+  #sackAlert { position: absolute; top: 18%; bottom: 25%; width: 26px; opacity: 0; pointer-events: none !important; transition: opacity .12s; }
+  #sackAlert.show { opacity: 1; animation: alertPulse .5s ease-in-out infinite alternate; }
+  #sackAlert.left { left: 0; background: linear-gradient(90deg, rgba(255,40,40,.85), rgba(255,40,40,0)); }
+  #sackAlert.right { right: 0; background: linear-gradient(270deg, rgba(255,40,40,.85), rgba(255,40,40,0)); }
+  @keyframes alertPulse { from { filter: brightness(.7); } to { filter: brightness(1.3); } }
+  /* opponent possession splash */
+  #oppOv { align-items: center; flex-direction: column; justify-content: center; text-align: center; gap: 6px;
+    background: radial-gradient(120% 70% at 50% 40%, var(--tc, #333) 0%, var(--tc2, #111) 70%, #05070a 100%); }
+  #oppOv .note { font-size: 13px; font-weight: 700; opacity: .8; margin-bottom: 6px; }
+  #oppOv .big { font-size: min(52px, 12.5vw); font-weight: 900; line-height: .95; letter-spacing: .01em; text-shadow: 0 4px 24px rgba(0,0,0,.6); animation: oppSlam .5s cubic-bezier(.2,1.6,.4,1) both; }
+  #oppOv .line { font-size: 17px; font-weight: 800; opacity: .92; animation: fadeUp .4s .25s both; }
+  #oppOv .oscore { display: flex; gap: 14px; align-items: center; justify-content: center; font-size: 22px; font-weight: 800; margin: 18px 0 4px; animation: fadeUp .4s .4s both; }
+  #oppOv .oscore b { font-size: 40px; font-weight: 900; display: inline-block; }
+  #oppOv .oscore .dash { opacity: .5; }
+  #oppOv .oscore b.bump { animation: bump .45s ease-out; color: #ffe27a; }
+  #oppOv .recap { font-size: 15px; font-weight: 700; background: rgba(0,0,0,.35); padding: 8px 14px; border-radius: 12px; animation: fadeUp .4s .55s both; }
+  #oppOv .clk { font-size: 12px; font-weight: 700; opacity: .75; margin-top: 4px; animation: fadeUp .4s .6s both; }
+  #oppOv .btn { margin-top: 22px; width: min(320px, 80%); animation: fadeUp .4s .8s both; }
+  @keyframes oppSlam { from { transform: scale(2.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes fadeUp { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.5); } 100% { transform: scale(1); } }
+  /* replay */
+  #replayOv { align-items: flex-end; justify-content: space-between; background: linear-gradient(to top, rgba(4,8,12,.85) 0%, rgba(4,8,12,.35) 28%, transparent 45%);
+    padding: 0 18px calc(env(safe-area-inset-bottom) + 22px); gap: 12px; }
+  #replayOv .tag { position: absolute; left: 14px; top: calc(env(safe-area-inset-top) + 112px); background: #e2554a; font-weight: 900; font-size: 12px;
+    letter-spacing: .14em; padding: 5px 9px; border-radius: 7px; }
+  #replayOv .cap .p { font-size: 15px; font-weight: 700; opacity: .85; }
+  #replayOv .cap .b { font-size: 34px; font-weight: 900; line-height: 1.05; margin: 2px 0 4px; text-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  #replayOv .cap .c { font-size: 14px; opacity: .85; } #replayOv .cap .c b { font-size: 16px; }
+  #replayOv .btns { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+  #replayOv .btns .btn { padding: 14px 18px; font-size: 17px; white-space: nowrap; }
+  .replaying #helmetRim, .replaying #facemask, .replaying #vignette, .replaying #pts, .replaying #handBtn, .replaying #awayBtn, .replaying #card, .replaying #actions { display: none !important; }
+  .mode-menu #c, .mode-menu #hud, .mode-menu #vignette, .mode-menu #hit, .mode-menu #helmetRim, .mode-menu #facemask { display: none !important; }
+  .mode-game #menu, .mode-game #rotateMenu { display: none !important; }
+  #rotateMenu { position: fixed; inset: 0; background: #0d1117; display: none; align-items: center; justify-content: center; text-align: center;
+    font-size: 20px; font-weight: 800; z-index: 20; flex-direction: column; }
+  #rotateMenu small { font-size: 14px; opacity: .6; font-weight: 600; }
+  @media (orientation: portrait) and (max-width: 700px) { .mode-menu #rotateMenu { display: flex; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body class="mode-menu">
+<canvas id="c"></canvas>
+<div id="vignette"></div>
+<div id="helmetRim"></div>
+<svg id="facemask" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+  <g fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke">
+    <g stroke="#14171b">
+      <path d="M -6 71 Q 50 80 106 71" stroke-width="15" vector-effect="non-scaling-stroke"/>
+      <path d="M -6 89 Q 50 99 106 89" stroke-width="17" vector-effect="non-scaling-stroke"/>
+      <path d="M 37 74.5 L 34 104" stroke-width="13" vector-effect="non-scaling-stroke"/>
+      <path d="M 63 74.5 L 66 104" stroke-width="13" vector-effect="non-scaling-stroke"/>
+      <path d="M 9 58 Q 3 80 9 104" stroke-width="15" vector-effect="non-scaling-stroke"/>
+      <path d="M 91 58 Q 97 80 91 104" stroke-width="15" vector-effect="non-scaling-stroke"/>
+    </g>
+    <g stroke="#6c747e" opacity=".45">
+      <path d="M -6 70.2 Q 50 79.2 106 70.2" stroke-width="3" vector-effect="non-scaling-stroke"/>
+      <path d="M -6 88.1 Q 50 98.1 106 88.1" stroke-width="3" vector-effect="non-scaling-stroke"/>
+      <path d="M 36.6 75 L 33.6 104" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <path d="M 62.6 75 L 65.6 104" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    </g>
+  </g>
+</svg>
+<div id="hit"></div>
+<div id="hud">
+  <div id="top">
+    <div class="tblock"><div class="tlabel">Ball on</div><div class="tval" id="ballon">OWN 25</div></div>
+    <div id="dd"><div class="tlabel">Down &amp; distance</div><div class="tval" id="downdist">1st &amp; 10</div></div>
+    <div class="tblock" id="clockBlock"><div class="tlabel">Play clock</div><div class="tval" id="playclock">20</div></div>
+  </div>
+  <div id="score" style="display:none"></div>
+  <button id="gear" aria-label="Pause and settings"><i class="pbar"></i><i class="pbar"></i></button>
+  <div id="rbtns"></div>
+  <div id="card"><h3 id="playname">Slant Flood</h3><canvas id="cardcv" width="520" height="300"></canvas></div>
+  <div id="actions">
+    <button class="btn audible" id="audibleBtn">Audible</button>
+    <button class="btn snap" id="snapBtn">Snap</button>
+  </div>
+  <button class="btn snap" id="handBtn">HAND OFF</button>
+  <button class="btn ghost" id="awayBtn">Throw away</button>
+  <div id="pts"><div class="pill"><b>+0.0</b><small>PTS</small></div></div>
+  <div id="sackAlert"></div>
+  <div id="banner"><div class="big" id="bannerBig"></div><div class="small" id="bannerSmall"></div></div>
+
+  <div class="overlay" id="audibleOv"><div class="sheet">
+    <h2>Audible</h2><p>Pick a new play. The play clock is still running.</p>
+    <div class="opts" id="audibleOpts"></div>
+    <button class="btn ghost" id="audibleCancel" style="width:100%">Keep original play</button>
+  </div></div>
+
+  <div class="overlay" id="driveOv"><div class="sheet">
+    <h2 id="driveTitle">Touchdown!</h2><p id="driveSub"></p>
+    <div class="stats" id="driveStats"></div>
+    <button class="btn snap" id="nextDrive" style="width:100%">Next drive</button>
+  </div></div>
+
+  <div class="overlay" id="replayOv">
+    <div class="tag">REPLAY</div>
+    <div class="cap"><div class="p" id="rpPlay"></div><div class="b" id="rpBig"></div><div class="c" id="rpCovRow">Coverage <b id="rpCov"></b></div></div>
+    <div class="btns"><button class="btn ghost" id="rpAgain">Watch again</button><button class="btn snap" id="rpNext">Next play</button></div>
+  </div>
+
+  <div class="overlay" id="oppOv">
+    <div class="note" id="oppNote"></div>
+    <div class="big" id="oppBig">TOUCHDOWN</div>
+    <div class="line" id="oppLine"></div>
+    <div class="oscore" id="oppScore"></div>
+    <div class="recap" id="oppRecap"></div>
+    <div class="clk" id="oppClock"></div>
+    <button class="btn snap" id="oppNext">Take the field</button>
+  </div>
+
+  <div class="overlay" id="settingsOv"><div class="sheet">
+    <h2>Paused</h2>
+    <p style="margin-bottom:14px">The clock is stopped. Tap Resume to keep playing.</p>
+    <p>Difficulty: how long defenders stay on receivers and how fast the pass rush gets home.</p>
+    <div class="seg" id="diffSeg"></div>
+    <p>Tap a receiver for a bullet. Hold, then release, for a lob. On run plays, tap HAND OFF right after the snap. Drag anywhere to look around.</p>
+    <div class="row" style="margin-bottom:10px"><button class="btn ghost" id="soundBtn">Sound: On</button><button class="btn ghost" id="gfxBtn">Graphics: High</button></div>
+    <button class="btn ghost" id="helmetBtn" style="width:100%;margin-bottom:10px">Helmet view: On</button>
+    <button class="btn ghost" id="simRestBtn" style="width:100%;margin-bottom:10px;display:none">Sim rest of game</button>
+    <button class="btn snap" id="settingsClose" style="width:100%">Resume</button>
+  </div></div>
+</div>
+<div id="loading" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0d1117;font-size:20px;font-weight:800;z-index:5">QB Sim · loading players…</div>
+<div id="rotate">QB Sim plays in portrait.<br>Turn your phone upright.</div>
+<div id="menu"></div>
+<div id="rotateMenu">Turn your phone sideways<br><small>Menus are in landscape</small></div>
+<link rel="stylesheet" href="./src/ui/menu.css">
+<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/ui/menu.js"></script>
+<button id="updBtn" style="display:none;position:fixed;z-index:9999;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);
+  padding:10px 18px;border:0;border-radius:999px;background:#ffcf3d;color:#0d1117;font:800 14px -apple-system,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)">New version ready, tap to update</button>
+<script>
+// Home-screen app: cache the game for offline play (only on the real https site, not the Wi-Fi dev server).
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || /[?&]sw\b/.test(location.search))) {
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSW) return; // first install: nothing to refresh
+    const b = document.getElementById('updBtn'); b.style.display = 'block'; b.onclick = () => location.reload();
+  });
+}
+</script>
+</body>
+</html>

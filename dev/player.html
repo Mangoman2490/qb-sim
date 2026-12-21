@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/addons/" } }</script>
+<style>html,body{margin:0;background:#9cc7ec;overflow:hidden}canvas{display:block}</style></head><body><pre id="o" style="position:fixed;top:0;left:0;margin:4px;font-size:14px;z-index:3;white-space:pre-wrap"></pre>
+<script>if (/noibm/.test(location.search)) window.createImageBitmap = undefined;</script><script type="module">
+import * as THREE from 'three';
+import { loadPlayerModels, makePlayer3D, SKIN_TONES } from '../src/players3d.js';
+import { loadPaddedModel, makePaddedPlayer } from '../src/padded3d.js';
+window.onerror = (m) => { document.getElementById('o').textContent = 'ERR ' + m; };
+window.addEventListener('unhandledrejection', (e) => { document.getElementById('o').textContent = 'REJ ' + (e.reason && (e.reason.stack || e.reason)); });
+const q = new URLSearchParams(location.search);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9cc7ec);
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x3a5a2a, 1.6)); const sun = new THREE.DirectionalLight(0xfff3dd, 1.7); sun.position.set(-3, 6, 4); scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshLambertMaterial({ color: 0x468f40 })); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 100);
+await loadPlayerModels('../assets/players.glb');
+const classic = q.get('model') === 'classic'; if (!classic) await loadPaddedModel('../assets/models/football-player-padded.glb', '../assets/models/');
+const make = classic ? makePlayer3D : makePaddedPlayer;
+const view = q.get('view') || 'front';
+const specs = [
+  { build: 'line', num: 66, skin: SKIN_TONES[4], team: 'off', anim: 'stance' },
+  { build: 'skill', num: 11, skin: SKIN_TONES[1], team: 'off', anim: q.get('a2') || 'idle' },
+  { build: 'mid', num: 54, skin: SKIN_TONES[3], team: 'def', anim: 'jog' },
+  { build: 'line', num: 91, skin: SKIN_TONES[5], team: 'def', anim: 'push' },
+];
+const T = { off: { jersey: '#0f7c8c', pants: '#eeeeee', helmet: '#f4f4f4', stripe: '#0f7c8c' }, def: { jersey: '#8b1e2d', pants: '#f0e6d0', helmet: '#c9a227', stripe: '#8b1e2d' } };
+const ps = specs.map((s, i) => { const p = make({ ...T[s.team], num: s.num, skin: s.skin, build: s.build }); p.root.position.set((i - 1.5) * 1.6, 0, 0); p.root.rotation.y = view === 'back' ? Math.PI : 0.35; scene.add(p.root); return { p, s }; });
+if (q.has('zoom')) { cam.position.set(-0.9, 1.9, 2.2); cam.lookAt(-0.9, 1.6, 0); } else { cam.position.set(0, 1.5, 6.5); cam.lookAt(0, 1.0, 0); }
+let t = 0; const step = () => { for (const { p, s } of ps) p.animate(1 / 60, s.anim === 'jog' ? 3.5 : s.anim === 'sprint' ? 7.5 : 0, s.anim === 'stance' ? 1 : 0, s.anim === 'push'); };
+for (let i = 0; i < 70; i++) step();
+r.setAnimationLoop(() => { r.render(scene, cam); });
+document.getElementById('o').textContent = 'ok';
+</script></body></html>

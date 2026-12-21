@@ -1,0 +1,527 @@
+// QB Sim menus (landscape): home, saves, new career, draft, season hub, news, MVP race,
+// standings, leaders, my QB, history, team editor, settings, offseason.
+import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../league/data.js';
+import * as LG from '../league/league.js';
+import { logoImgHTML } from '../logos.js';
+const root = document.getElementById('menu');
+const BUILD = '12-21 app'; // shown on the home screen so you can tell your phone has the latest code
+import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
+
+// audio unlocks on the first touch; every menu button clicks
+root.addEventListener('pointerdown', () => initAudio(), { capture: true });
+root.addEventListener('click', (e) => {
+  const b = e.target.closest('button, .click'); if (!b) return;
+  sfx.click(b.classList.contains('gold') || b.classList.contains('m-card') ? 'confirm' : b.classList.contains('m-back') ? 'back' : 'tap');
+}, { capture: true });
+
+let L = null, slot = null;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+function toast(msg) { const t = el(`<div class="toast">${esc(msg)}</div>`); document.body.appendChild(t); setTimeout(() => t.remove(), 2400); }
+function save() { if (L && slot) LG.saveLeague(L, slot); }
+
+function badge(id, size = '') {
+  const t = LG.teamInfo(L, id);
+  return logoImgHTML({ ...t, id }, size);
+}
+const rateCls = (v) => v >= 85 ? 'hi' : v >= 75 ? 'mid' : 'lo';
+function ratings(t) {
+  const o = LG.teamOvr(t);
+  return `<span class="rate"><span>OFF <b class="${rateCls(t.off)}">${t.off}</b></span><span>DEF <b class="${rateCls(t.def)}">${t.def}</b></span><span>OVR <b class="${rateCls(o)}">${o}</b></span></span>`;
+}
+const rec = (t) => `${t.w}-${t.l}${t.t ? '-' + t.t : ''}`;
+function screen(html, cls = '') { root.innerHTML = ''; const s = el(`<div class="m-screen ${cls}">${html}</div>`); root.appendChild(s); return s; }
+const on = (s, sel, fn) => s.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (e) => fn(b, e)));
+const header = (title, back) => `<div class="m-row" style="margin-bottom:10px"><button class="m-back" data-back="${back}">‹</button><h2 class="m-h" style="margin:0">${title}</h2></div>`;
+function wireBack(s) { on(s, '[data-back]', (b) => go(b.dataset.back)); }
+
+// ---------------- router ----------------
+const SCREENS = {};
+function go(name, arg) { (SCREENS[name] || SCREENS.home)(arg); }
+
+// ---------------- home ----------------
+SCREENS.home = () => {
+  const last = LG.lastSlot(); const sum = last && LG.slotSummary(last);
+  const s = screen(`
+    <div class="stripes"></div>
+    <div class="hero">
+      <h1 class="m-title">QB <span>SIM</span></h1>
+      <div class="m-muted m-small" style="position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom))">build ${BUILD}</div>
+      <div class="m-muted" style="font-size:16px;max-width:360px">Read the defense from the pocket. Build a career. Chase the MVP.</div>
+    </div>
+    <div class="menu">
+      ${sum ? `<button class="m-btn gold" data-go="continue">Continue career<small>${esc(sum.name)} · ${esc(sum.team)} · ${sum.year}${sum.record ? ' · ' + sum.record : ''}</small></button>` : ''}
+      <button class="m-btn ${sum ? '' : 'gold'}" data-go="newCareer">New career<small>Pick a style and a college, then get drafted</small></button>
+      <button class="m-btn" data-go="slots">Load career</button>
+      <button class="m-btn" data-go="quick">Quick play<small>Jump into a game</small></button>
+      <div class="m-row"><button class="m-btn" style="flex:1" data-go="editor">Team editor</button><button class="m-btn" style="flex:1" data-go="settings">Settings</button></div>
+    </div>`, 'home');
+  on(s, '[data-go]', (b) => {
+    const g = b.dataset.go;
+    if (g === 'continue') { L = LG.loadLeague(last); slot = last; go(L.phase === 'draft' ? 'draft' : 'hub'); }
+    else if (g === 'quick') quickPlay();
+    else go(g);
+  });
+};
+
+// ---------------- save slots ----------------
+SCREENS.slots = (mode = 'load') => {
+  const s = screen(`${header(mode === 'new' ? 'Choose a save slot' : 'Load career', mode === 'new' ? 'newCareer' : 'home')}
+    <div class="m-grid m-grow" style="grid-template-columns:repeat(3,1fr)">
+      ${LG.SLOTS.map((n) => { const x = LG.slotSummary(n); return `<div class="m-card" style="display:flex;flex-direction:column;gap:8px">
+        <h3 class="m-h3">Slot ${n}</h3>
+        ${x ? `<div style="font-size:18px;font-weight:900">${esc(x.name)}</div><div class="m-muted">${esc(x.team)}</div><div class="m-small m-muted">${x.year} · ${x.phase === 'regular' ? 'Week ' + x.week : x.phase} ${x.record ? '· ' + x.record : ''} · Lv ${x.level}</div>` : '<div class="m-muted" style="flex:1">Empty</div>'}
+        <div style="margin-top:auto;display:flex;gap:6px">
+          ${mode === 'new' ? `<button class="m-btn gold center" style="flex:1" data-use="${n}">${x ? 'Overwrite' : 'Use slot'}</button>`
+            : x ? `<button class="m-btn gold center" style="flex:1" data-load="${n}">Load</button><button class="m-btn red center" data-del="${n}">✕</button>` : ''}
+        </div></div>`; }).join('')}
+    </div>`);
+  wireBack(s);
+  on(s, '[data-load]', (b) => { slot = +b.dataset.load; L = LG.loadLeague(slot); localStorage.setItem('qbsim_last_slot', slot); go(L.phase === 'draft' ? 'draft' : 'hub'); });
+  on(s, '[data-del]', (b) => { if (confirm('Delete this career? This cannot be undone.')) { LG.deleteLeague(+b.dataset.del); go('slots'); } });
+  on(s, '[data-use]', (b) => { if (b.textContent === 'Overwrite' && !confirm('Overwrite this save?')) return; slot = +b.dataset.use; createCareer(); });
+};
+
+// ---------------- new career wizard ----------------
+const NC = { step: 0, first: '', last: '', archetype: 'gunslinger', college: 'OSU', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'top3' };
+SCREENS.newCareer = () => {
+  const steps = ['Your QB', 'Play style', 'College', 'League setup'];
+  const s = screen(`${header('New career', 'home')}
+    <div class="m-row m-small" style="margin:-4px 0 8px 50px;gap:14px">${steps.map((t, i) => `<span style="font-weight:800;${i === NC.step ? 'color:#ffcf3d' : 'opacity:.45'}">${i + 1}. ${t}</span>`).join('')}</div>
+    <div class="m-grow m-scroll" id="ncBody"></div>
+    <div class="m-row" style="justify-content:flex-end;margin-top:8px">
+      ${NC.step > 0 ? '<button class="m-btn" id="ncPrev">Back</button>' : ''}
+      <button class="m-btn gold" id="ncNext">${NC.step === 3 ? 'Enter the draft' : 'Next'}</button>
+    </div>`);
+  wireBack(s);
+  const body = s.querySelector('#ncBody');
+  if (NC.step === 0) {
+    body.innerHTML = `<div class="m-row" style="gap:16px;max-width:620px">
+      <div style="flex:1"><h3 class="m-h3">First name</h3><input class="m-input" id="f" maxlength="14" value="${esc(NC.first)}" placeholder="First"></div>
+      <div style="flex:1"><h3 class="m-h3">Last name</h3><input class="m-input" id="l" maxlength="16" value="${esc(NC.last)}" placeholder="Last"></div></div>
+      <p class="m-muted" style="max-width:560px">This is your quarterback for the whole career. Everyone else in the league gets a generated name. You can rename any team or player later in the Team Editor.</p>`;
+  } else if (NC.step === 1) {
+    body.innerHTML = `<div class="m-grid" style="grid-template-columns:repeat(3,1fr)">${ARCHETYPES.map((a) => `
+      <div class="m-card click ${NC.archetype === a.id ? 'sel' : ''}" data-arch="${a.id}">
+        <div style="font-size:20px;font-weight:900;margin-bottom:4px">${a.name}</div>
+        <div class="m-muted m-small" style="min-height:44px">${a.blurb}</div>
+        <div style="margin-top:8px">${Object.entries(a.bonus).map(([k, v]) => `<span class="m-tag blue" style="margin-right:4px">+${v} ${QB_ATTRS.find((x) => x.id === k).name}</span>`).join('')}</div>
+      </div>`).join('')}</div>`;
+    on(body, '[data-arch]', (b) => { NC.archetype = b.dataset.arch; go('newCareer'); });
+  } else if (NC.step === 2) {
+    body.innerHTML = `<div class="m-grid" style="grid-template-columns:repeat(5,1fr)">${COLLEGES.map((c) => `
+      <div class="m-card click ${NC.college === c.id ? 'sel' : ''}" data-col="${c.id}" style="padding:10px">
+        <div style="font-size:15px;font-weight:900">${c.name}</div>
+        <div class="m-small m-muted">${c.tier}</div>
+        <div class="pips" style="margin-top:6px">${[1, 2, 3, 4].map((i) => `<i class="${i <= c.stock ? 'on' : ''}"></i>`).join('')}</div>
+      </div>`).join('')}</div>
+      <p class="m-muted m-small" style="margin-top:10px">Draft stock: bigger programs get you picked earlier, usually by a weaker team where you start right away. Smaller schools mean a later pick, often a good team where you start as the backup and have to earn the job.</p>`;
+    on(body, '[data-col]', (b) => { NC.college = b.dataset.col; go('newCareer'); });
+  } else {
+    const seg = (key, opts) => `<div class="seg2">${opts.map(([v, t]) => `<button data-k="${key}" data-v="${v}" class="${String(NC[key]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+    body.innerHTML = `<div class="m-grid" style="grid-template-columns:1fr 1fr;gap:14px">
+      <div><h3 class="m-h3">Season length</h3>${seg('seasonLen', [[10, '10 games'], [17, '17 games']])}</div>
+      <div><h3 class="m-h3">Quarter length</h3>${seg('qLen', [[2, '2 min'], [3, '3 min'], [4, '4 min'], [5, '5 min']])}</div>
+      <div><h3 class="m-h3">Difficulty</h3>${seg('difficulty', [['rookie', 'Rookie'], ['pro', 'Pro'], ['allpro', 'All-Pro'], ['legend', 'Legend']])}</div>
+      <div><h3 class="m-h3">Draft</h3>${seg('draftMode', [['choose', 'Choose any team'], ['top3', 'Pick from top 3'], ['random', 'Random']])}</div>
+    </div>
+    <p class="m-muted m-small" style="margin-top:12px">Longer quarters mean more drives per game. You can't refuse your draft pick, but you can request a trade in the offseason.</p>`;
+    on(body, '[data-k]', (b) => { NC[b.dataset.k] = isNaN(+b.dataset.v) ? b.dataset.v : +b.dataset.v; go('newCareer'); });
+  }
+  s.querySelector('#ncPrev')?.addEventListener('click', () => { NC.step--; go('newCareer'); });
+  s.querySelector('#ncNext').addEventListener('click', () => {
+    if (NC.step === 0) {
+      NC.first = s.querySelector('#f').value.trim(); NC.last = s.querySelector('#l').value.trim();
+      if (!NC.first || !NC.last) return toast('Enter a first and last name');
+    }
+    if (NC.step < 3) { NC.step++; go('newCareer'); return; }
+    go('slots', 'new');
+  });
+};
+function createCareer() {
+  L = LG.newLeague({ qbFirst: NC.first, qbLast: NC.last, archetype: NC.archetype, college: NC.college, seasonLen: NC.seasonLen, qLen: NC.qLen, difficulty: NC.difficulty, draftMode: NC.draftMode });
+  NC.step = 0; save(); go('draft');
+}
+
+// ---------------- draft ----------------
+SCREENS.draft = () => {
+  const opts = LG.draftOptions(L); save();
+  const order = L.draftOrder; const me = L.players[L.user.pid];
+  const col = COLLEGES.find((c) => c.id === L.user.college);
+  const firstPick = Math.min(...opts.map((o) => o.pick));
+  const mode = L.settings.draftMode;
+  const s = screen(`
+    <div class="m-row" style="margin-bottom:8px"><div><h3 class="m-h3" style="margin:0">Draft day ${L.year}</h3><h2 class="m-h" style="margin:0">${esc(LG.fullName(me))} <span class="m-muted" style="font-size:15px">QB · ${col.name}</span></h2></div>
+      <div style="margin-left:auto" class="m-muted m-small">Projected: picks ${LG.projectedPick(L).join('–')}</div></div>
+    <div class="ticker" style="margin-bottom:10px">${order.slice(0, Math.min(firstPick - 1, 8)).map((id, i) => `<div class="pickcard pop" style="animation-delay:${i * 0.08}s"><b>PICK ${i + 1}</b>${badge(id, 'sm')}<div style="margin-top:3px">${esc(LG.teamInfo(L, id).abbr)}</div></div>`).join('')}
+      ${firstPick > 9 ? `<div class="pickcard"><b>…</b><div style="padding-top:8px">${firstPick - 9} more</div></div>` : ''}</div>
+    <div class="m-muted" style="margin-bottom:8px">${mode === 'choose' ? 'Choose the team you want to play for. Starter = you play week 1. Backup = you wait for your moment.' : mode === 'top3' ? 'These three teams are ready to take you. Starter = you play week 1. Backup = you wait for your moment.' : 'You\'re on the clock…'}</div>
+    <div class="m-grow m-scroll"><div class="m-grid" style="grid-template-columns:repeat(${mode === 'choose' ? 4 : 3},1fr)">
+      ${opts.map((o) => { const t = L.teams.find((x) => x.id === o.id); const ti = LG.teamInfo(L, o.id); return `
+        <div class="m-card click" data-team="${o.id}" data-pick="${o.pick}" style="display:flex;gap:10px;align-items:center">
+          ${badge(o.id, mode === 'choose' ? '' : 'lg')}
+          <div style="min-width:0"><div class="m-small m-muted">Pick ${o.pick} ${roleTag(o.id)}</div><div style="font-weight:900;font-size:${mode === 'choose' ? 13 : 17}px">${esc(ti.city)} ${esc(ti.name)}</div>${ratings(t)}${mode === 'choose' ? '' : `<div class="m-small m-muted" style="margin-top:4px">${esc(LG.depthChart(L, o.id).why)}</div>`}</div>
+        </div>`; }).join('')}
+    </div></div>`);
+  on(s, '[data-team]', (b) => go('contract', { team: b.dataset.team, pick: +b.dataset.pick, draft: true }));
+  if (mode === 'random') setTimeout(() => s.querySelector('[data-team]')?.classList.add('sel'), 600);
+};
+function roleTag(id) {
+  return LG.depthChart(L, id).starter ? '<span class="m-tag green">Starter</span>' : '<span class="m-tag">Backup</span>';
+}
+SCREENS.contract = ({ team, pick, draft, kind }) => {
+  const ti = LG.teamInfo(L, team); const t = L.teams.find((x) => x.id === team);
+  const s = screen(`
+    <div class="m-grow" style="display:flex;align-items:center;justify-content:center;gap:28px">
+      <div class="pop" style="text-align:center">${badge(team, 'lg')}<div style="font-size:26px;font-weight:900;margin-top:8px">${esc(ti.city)} ${esc(ti.name)}</div>
+        ${draft ? `<div class="m-muted">select ${esc(LG.fullName(L.players[L.user.pid]))} with pick No. ${pick}</div>` : `<div class="m-muted">${kind === 'resign' ? 'want to keep you' : 'want you as their quarterback'}</div>`}
+        <div style="margin-top:8px">${ratings(t)}</div>
+        ${draft ? (() => { const d = LG.depthChart(L, team); return `<div style="margin-top:8px">${roleTag(team)} <span class="m-small m-muted">${esc(d.why)}${d.starter ? '' : '. A story moment will be your shot.'}</span></div>`; })() : ''}</div>
+      <div class="m-card" style="width:300px">
+        <h3 class="m-h3">Contract length</h3>
+        <p class="m-small m-muted" style="margin-top:0">${draft ? 'You can\'t refuse the pick, but you choose the length.' : 'Pick a deal length.'} Money only matters if you want to be traded.</p>
+        <div class="m-row"><button class="m-btn gold center" style="flex:1" data-y="2">2 years</button><button class="m-btn gold center" style="flex:1" data-y="3">3 years</button></div>
+        ${draft ? '' : `<button class="m-btn center" style="width:100%;margin-top:8px" data-cancel>Back</button>`}
+      </div>
+    </div>`);
+  on(s, '[data-cancel]', () => go('offseason'));
+  on(s, '[data-y]', (b) => {
+    const y = +b.dataset.y;
+    if (draft) { LG.signWithTeam(L, team, y, pick); LG.createRival(L, pick); LG.startSeason(L); save(); go('hub', { welcome: true }); }
+    else if (kind === 'resign') { LG.resign(L, y); finishOffseason(); }
+    else { LG.changeTeam(L, team, y); finishOffseason(); }
+  });
+};
+
+// ---------------- season hub ----------------
+const NAV = [['week', 'This week'], ['schedule', 'Schedule'], ['standings', 'Standings'], ['leaders', 'Leaders'], ['mvp', 'MVP race'], ['news', 'News'], ['qb', 'My QB'], ['history', 'History'], ['hubsettings', 'Settings']];
+let hubTab = 'week';
+SCREENS.hub = (arg = {}) => {
+  if (arg.tab) hubTab = arg.tab;
+  if (L.phase === 'offseason' && hubTab === 'week') return go('offseason');
+  const me = L.players[L.user.pid]; const team = L.teams.find((t) => t.id === L.user.teamId); const ti = LG.teamInfo(L, team.id);
+  const need = LG.xpForLevel(L.user.level);
+  const s = screen(`
+    <nav>
+      <div class="navhead">${badge(team.id)}<div style="min-width:0"><div style="font-weight:900;font-size:13px;line-height:1.1">${esc(ti.name)}</div><div class="m-small m-muted">${rec(team)}</div></div></div>
+      ${NAV.map(([k, t]) => `<button data-tab="${k}" class="${hubTab === k ? 'on' : ''}">${t}${k === 'qb' && L.user.points ? ` <span class="m-tag gold">${L.user.points}</span>` : ''}</button>`).join('')}
+      <button data-quit style="margin-top:auto;opacity:.7;min-height:30px">Save &amp; quit</button>
+    </nav>
+    <main>
+      <div class="topbar">
+        <div><div style="font-weight:900;font-size:17px">${esc(LG.fullName(me))} <span class="m-muted" style="font-size:13px">QB · ${LG.userRating(L)} OVR</span></div>
+          <div class="m-small m-muted">${L.year} · ${L.phase === 'regular' ? `Week ${L.week + 1} of ${L.schedule.length}` : L.phase === 'playoffs' ? L.playoffs.roundName : 'Offseason'} · ${L.user.starter ? 'Starter' : 'Backup'} · ${L.user.contract.years} yr${L.user.contract.years === 1 ? '' : 's'} left</div></div>
+        <div style="margin-left:auto" class="xp"><div class="m-small m-muted" style="display:flex;justify-content:space-between"><span>Level ${L.user.level}</span><span>${L.user.xp}/${need} XP</span></div><div class="bar"><i style="width:${(L.user.xp / need) * 100}%"></i></div></div>
+      </div>
+      <div class="m-grow m-scroll" id="tab"></div>
+    </main>`, 'hub');
+  on(s, '[data-tab]', (b) => { hubTab = b.dataset.tab; go('hub'); });
+  on(s, '[data-quit]', () => { save(); L = null; go('home'); });
+  TABS[hubTab](s.querySelector('#tab'), arg);
+};
+
+const TABS = {};
+TABS.week = (box, arg) => {
+  const g = LG.userGameThisWeek(L);
+  const plays = LG.userPlaysThisWeek(L);
+  const story = LG.currentStory(L);
+  const me = L.user.teamId;
+  if (!g) {
+    box.innerHTML = `<div class="m-card"><h2 class="m-h">${L.playoffs ? L.playoffs.roundName : ''}</h2>
+      <p class="m-muted">${L.phase === 'playoffs' ? (Object.values(L.playoffs.alive).flat().includes(me) ? 'Bye week. You advance automatically.' : 'Your season is over. Watch the rest of the playoffs.') : ''}</p>
+      <button class="m-btn gold" id="simWeek">${L.phase === 'playoffs' ? 'Sim ' + L.playoffs.roundName : 'Sim week'}</button></div>${weekResultsHTML()}`;
+    box.querySelector('#simWeek').onclick = () => { LG.simRestOfWeek(L); save(); go('hub', { tab: 'week' }); };
+    return;
+  }
+  const opp = g.home === me ? g.away : g.home; const ot = L.teams.find((t) => t.id === opp); const oi = LG.teamInfo(L, opp);
+  const myT = L.teams.find((t) => t.id === me);
+  box.innerHTML = `
+    ${arg.welcome ? `<div class="m-card pop" style="margin-bottom:10px;border-color:#ffcf3d"><b>Welcome to ${esc(LG.teamLabel(L, me))}.</b> <span class="m-muted">${L.user.starter ? 'You\'re the starter from day one.' : 'You start as the backup. Be ready when your moment comes.'}${L.user.rival ? ` Your rival ${esc(LG.fullName(L.players[L.user.rival]))} went one pick ahead of you.` : ''}</span></div>` : ''}
+    <div class="m-grid" style="grid-template-columns:1.3fr 1fr;align-items:start">
+      <div class="m-card">
+        <h3 class="m-h3">${L.phase === 'playoffs' ? L.playoffs.roundName : `Week ${L.week + 1}`} · ${g.home === me ? 'Home' : 'Away'}</h3>
+        <div class="m-row" style="gap:14px;margin:6px 0 10px">
+          <div style="text-align:center">${badge(me, 'lg')}<div class="m-small" style="margin-top:4px">${rec(myT)}</div></div>
+          <div style="font-size:20px;font-weight:900;opacity:.5">${g.home === me ? 'VS' : 'AT'}</div>
+          <div style="text-align:center">${badge(opp, 'lg')}<div class="m-small" style="margin-top:4px">${rec(ot)}</div></div>
+          <div style="min-width:0"><div style="font-size:18px;font-weight:900">${esc(oi.city)} ${esc(oi.name)}</div>${ratings(ot)}
+            <div class="m-small m-muted" style="margin-top:4px">${oi.roof === 'dome' ? 'Indoors' : 'Outdoors'} · ${weatherFor(g.home === me ? me : opp)}</div></div>
+        </div>
+        <div class="m-row">
+          ${plays ? `<button class="m-btn gold" id="play" style="flex:1">${story?.start ? 'Go in' : 'Play game'}<small>${story?.start ? story.start.label + ', ' + story.start.myScore + '-' + story.start.oppScore : `${L.settings.qLen}-min quarters`}</small></button>` : ''}
+          <button class="m-btn" id="sim" style="flex:1">${plays ? 'Sim game' : 'Sim week'}<small>${plays ? 'No XP for simmed games' : 'You\'re the backup this week'}</small></button>
+        </div>
+      </div>
+      <div>
+        ${story ? `<div class="m-card" style="border-color:#ffcf3d;margin-bottom:10px"><span class="m-tag gold">Story</span><div style="font-weight:900;font-size:16px;margin:6px 0 4px">${esc(story.title)}</div><div class="m-small" style="line-height:1.4">${esc(story.text)}</div><div class="m-small" style="margin-top:8px"><b>Challenge:</b> ${esc(story.challenge.text)} <span class="m-muted">(+40 XP)</span></div></div>` : ''}
+        <div class="m-card"><h3 class="m-h3">Latest news</h3>${L.news.slice(0, 3).map(newsRow).join('')}</div>
+      </div>
+    </div>
+    ${weekResultsHTML()}`;
+  box.querySelector('#play')?.addEventListener('click', () => playUserGame());
+  box.querySelector('#sim').onclick = () => { LG.simRestOfWeek(L); save(); go('hub', { tab: 'week' }); };
+};
+function weatherFor(homeId) {
+  const t = LG.teamInfo(L, homeId); const late = L.phase !== 'regular' || L.week >= L.schedule.length * 0.55;
+  if (t.roof === 'dome') return 'No weather';
+  if ((t.climate === 'snow' || t.climate === 'cold') && late) return 'Snow possible';
+  if (t.climate === 'rain') return 'Rain likely';
+  if (t.climate === 'wind') return 'Windy';
+  return 'Clear';
+}
+function weekResultsHTML() {
+  const wk = L.phase === 'regular' ? L.schedule[L.week - 1] : L.playoffs?.results?.length ? null : L.schedule[L.schedule.length - 1];
+  if (!wk) return '';
+  return `<div class="m-card" style="margin-top:10px"><h3 class="m-h3">Last week's scores</h3><div class="m-grid" style="grid-template-columns:repeat(4,1fr);gap:6px">
+    ${wk.filter((g) => g.result).map((g) => `<div class="m-small" style="display:flex;gap:6px;align-items:center;${g.home === L.user.teamId || g.away === L.user.teamId ? 'color:#ffcf3d;font-weight:800' : ''}">${esc(LG.teamInfo(L, g.away).abbr)} ${g.result.as} <span class="m-muted">@</span> ${esc(LG.teamInfo(L, g.home).abbr)} ${g.result.hs}</div>`).join('')}
+  </div></div>`;
+}
+const newsRow = (n) => `<div class="news"><div class="when">${typeof n.week === 'number' ? 'Wk ' + n.week : esc(n.week)}</div><div>${n.kind === 'story' ? '<span class="m-tag gold">Story</span> ' : n.kind === 'injury' ? '<span class="m-tag red">Injury</span> ' : n.kind === 'mvp' ? '<span class="m-tag blue">MVP</span> ' : n.kind === 'user' ? '<span class="m-tag green">You</span> ' : ''}${esc(n.text)}</div></div>`;
+
+TABS.schedule = (box) => {
+  const me = L.user.teamId;
+  box.innerHTML = `<div class="m-card"><table class="m-tbl"><tr><th>Wk</th><th>Opponent</th><th>Result</th><th></th></tr>
+    ${L.schedule.map((wk, i) => { const g = wk.find((x) => x.home === me || x.away === me); if (!g) return ''; const opp = g.home === me ? g.away : g.home; const r = g.result;
+      const mine = r ? (g.home === me ? r.hs : r.as) : null, theirs = r ? (g.home === me ? r.as : r.hs) : null;
+      const st = L.stories.find((x) => x.year === L.year && x.week === i);
+      return `<tr class="${i === L.week && L.phase === 'regular' ? 'me' : ''}"><td>${i + 1}</td><td><span class="m-row" style="gap:6px">${g.home === me ? 'vs' : '@'} ${badge(opp, 'sm')} ${esc(LG.teamLabel(L, opp))}</span></td>
+        <td>${r ? `<b style="color:${mine > theirs ? '#2fbf71' : mine < theirs ? '#e2554a' : '#fff'}">${mine > theirs ? 'W' : mine < theirs ? 'L' : 'T'}</b> ${mine}-${theirs}` : '<span class="m-muted">—</span>'}</td>
+        <td>${st ? `<span class="m-tag gold">${esc(st.title)}</span>` : ''}</td></tr>`; }).join('')}
+  </table></div>`;
+};
+TABS.standings = (box) => {
+  const st = LG.standings(L);
+  const div = (key) => `<div class="m-card" style="padding:8px"><h3 class="m-h3">${CONF_NAME[key.split(' ')[0]]} ${key.split(' ')[1]}</h3><table class="m-tbl"><tr><th>Team</th><th class="num">W-L</th><th class="num">PF</th><th class="num">PA</th><th class="num">OVR</th></tr>
+    ${st[key].map((t) => `<tr class="${t.id === L.user.teamId ? 'me' : ''}"><td><span class="m-row" style="gap:6px">${badge(t.id, 'sm')}${esc(LG.teamInfo(L, t.id).name)}</span></td><td class="num">${rec(t)}</td><td class="num">${t.pf}</td><td class="num">${t.pa}</td><td class="num">${LG.teamOvr(t)}</td></tr>`).join('')}</table></div>`;
+  let bracket = '';
+  if (L.playoffs) {
+    bracket = `<div class="m-card" style="margin-bottom:10px"><h3 class="m-h3">Playoffs · ${L.phase === 'offseason' ? 'Final' : L.playoffs.roundName}</h3>
+      <div class="m-grid" style="grid-template-columns:1fr 1fr">${['AFC', 'NFC'].map((c) => `<div><div class="m-small m-muted" style="margin-bottom:4px">${CONF_NAME[c]} seeds</div>${L.playoffs.seeds[c].map((id, i) => `<div class="m-small" style="display:flex;gap:6px;align-items:center;margin-bottom:3px;${L.playoffs.alive[c].includes(id) ? '' : 'opacity:.4;text-decoration:line-through'}">${i + 1}. ${badge(id, 'sm')} ${esc(LG.teamLabel(L, id))}</div>`).join('')}</div>`).join('')}</div>
+      ${L.playoffs.results.length ? `<div class="m-small" style="margin-top:8px">${L.playoffs.results.map((g) => `<div>${g.round}: <b>${esc(LG.teamInfo(L, g.winner).abbr)}</b> over ${esc(LG.teamInfo(L, g.winner === g.home ? g.away : g.home).abbr)} ${Math.max(g.result.hs, g.result.as)}-${Math.min(g.result.hs, g.result.as)}</div>`).join('')}</div>` : ''}</div>`;
+  }
+  box.innerHTML = bracket + `<div class="m-grid" style="grid-template-columns:1fr 1fr">${Object.keys(st).map(div).join('')}</div>`;
+};
+let leadTab = 'pass';
+TABS.leaders = (box) => {
+  const cats = {
+    pass: { name: 'Passing', key: 'pyd', pos: ['QB'], cols: [['cmp', 'CMP'], ['att', 'ATT'], ['pyd', 'YDS'], ['ptd', 'TD'], ['int', 'INT']] },
+    rush: { name: 'Rushing', key: 'ryd', pos: ['RB', 'QB'], cols: [['car', 'CAR'], ['ryd', 'YDS'], ['rtd', 'TD']] },
+    rec: { name: 'Receiving', key: 'yds', pos: ['WR', 'TE', 'RB'], cols: [['rec', 'REC'], ['yds', 'YDS'], ['rectd', 'TD']] },
+    def: { name: 'Defense', key: 'sacks', pos: ['EDGE', 'LB', 'CB', 'S'], cols: [['sacks', 'SACK'], ['dint', 'INT'], ['tkl', 'TKL']] },
+    defint: { name: 'Interceptions', key: 'dint', pos: ['CB', 'S', 'LB', 'EDGE'], cols: [['dint', 'INT'], ['tkl', 'TKL']] },
+  };
+  const c = cats[leadTab]; const rows = LG.leaders(L, c.key, c.pos, 12);
+  box.innerHTML = `<div class="tabs" style="margin-bottom:8px">${Object.entries(cats).map(([k, v]) => `<button data-lt="${k}" class="${k === leadTab ? 'on' : ''}">${v.name}</button>`).join('')}</div>
+    <div class="m-card"><table class="m-tbl"><tr><th>#</th><th>Player</th><th>Team</th>${c.cols.map(([, t]) => `<th class="num">${t}</th>`).join('')}</tr>
+    ${rows.map((p, i) => `<tr class="${p.isUser ? 'me' : ''}"><td>${i + 1}</td><td><b>${esc(LG.fullName(p))}</b> <span class="m-muted m-small">${p.pos}${p.inj > 0 ? ' · inj' : ''}</span></td><td>${badge(p.team, 'sm')}</td>${c.cols.map(([k]) => `<td class="num">${p.season[k]}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="8" class="m-muted">No games played yet.</td></tr>'}</table></div>`;
+  on(box, '[data-lt]', (b) => { leadTab = b.dataset.lt; TABS.leaders(box); });
+};
+TABS.mvp = (box) => {
+  const rows = LG.mvpScores(L).slice(0, 8); const prev = L.mvpPrev || [];
+  const line = (p) => { const s = p.season; return p.pos === 'QB' ? `${s.pyd} yds · ${s.ptd} TD · ${s.int} INT` : p.pos === 'RB' ? `${s.ryd} rush yds · ${s.rtd + s.rectd} TD` : ['WR', 'TE'].includes(p.pos) ? `${s.rec} rec · ${s.yds} yds · ${s.rectd} TD` : `${s.sacks} sacks · ${s.dint} INT`; };
+  box.innerHTML = `<div class="m-card"><h3 class="m-h3">MVP ladder · odds to win</h3>
+    ${rows.length ? rows.map((r, i) => { const p = L.players[r.id]; const pi = prev.indexOf(r.id); const mv = pi < 0 ? 'NEW' : pi > i ? '▲' : pi < i ? '▼' : '–';
+      return `<div class="mvp ${p.isUser ? 'me' : ''}"><div class="rk">${i + 1}</div><div class="mv ${mv === '▲' || mv === 'NEW' ? 'up' : mv === '▼' ? 'dn' : ''}">${mv === 'NEW' ? '★' : mv}</div>${badge(p.team, 'sm')}
+        <div style="min-width:0"><div style="font-weight:900">${esc(LG.fullName(p))} <span class="m-muted m-small">${p.pos} · ${esc(LG.teamInfo(L, p.team).abbr)} · ${rec(L.teams.find((t) => t.id === p.team))}</span></div><div class="m-small m-muted">${line(p)}</div></div>
+        <div class="odds">${LG.americanOdds(r.prob)}</div></div>`; }).join('') : '<div class="m-muted">The race starts after week 1.</div>'}
+    <p class="m-small m-muted" style="margin-bottom:0">QBs are usually the favorites. A running back or receiver needs a historic season to break in.</p></div>`;
+};
+TABS.news = (box) => { box.innerHTML = `<div class="m-card">${L.news.map(newsRow).join('') || '<div class="m-muted">No news yet.</div>'}</div>`; };
+TABS.qb = (box) => {
+  const me = L.players[L.user.pid]; const a = L.user.attrs; const arch = ARCHETYPES.find((x) => x.id === L.user.archetype);
+  const s = me.season; const car = me.career.reduce((acc, c) => { for (const k of ['gp', 'cmp', 'att', 'pyd', 'ptd', 'int']) acc[k] = (acc[k] || 0) + c[k]; return acc; }, {});
+  box.innerHTML = `<div class="m-grid" style="grid-template-columns:1.2fr 1fr;align-items:start">
+    <div class="m-card"><div class="m-row" style="justify-content:space-between;margin-bottom:6px"><h3 class="m-h3" style="margin:0">Attributes</h3>
+      ${L.user.points ? `<span class="m-tag gold">${L.user.points} point${L.user.points > 1 ? 's' : ''} to spend</span>` : '<span class="m-small m-muted">Level up to earn points</span>'}</div>
+      ${QB_ATTRS.map((x) => `<div class="m-row" style="padding:6px 0;border-top:1px solid rgba(255,255,255,.06)">
+        <div style="width:96px"><div style="font-weight:800">${x.name}</div><div class="m-small m-muted" style="font-size:10px;line-height:1.2">${x.desc}</div></div>
+        <div class="pips" style="flex:1">${Array.from({ length: ATTR_MAX }, (_, i) => `<i class="${i < a[x.id] ? (i >= 2 && i < 2 + (arch.bonus[x.id] || 0) ? 'bonus' : 'on') : ''}"></i>`).join('')}</div>
+        <div style="width:22px;text-align:right;font-weight:900">${a[x.id]}</div>
+        <button class="m-btn gold center" style="padding:6px 10px" data-up="${x.id}" ${!L.user.points || a[x.id] >= ATTR_MAX ? 'disabled' : ''}>+</button></div>`).join('')}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="m-card"><h3 class="m-h3">Profile</h3><div class="m-small" style="line-height:1.7">
+        ${arch.name} · ${COLLEGES.find((c) => c.id === L.user.college).name}<br>Age ${me.age} · Overall ${LG.userRating(L)}<br>
+        ${L.user.pick ? `Drafted No. ${L.user.pick}, ${L.year - me.career.length}<br>` : ''}Contract: ${L.user.contract.years} year${L.user.contract.years === 1 ? '' : 's'} left</div></div>
+      <div class="m-card"><h3 class="m-h3">This season</h3><div class="m-small" style="line-height:1.7">${s.gp} games · ${s.cmp}/${s.att} (${s.att ? Math.round(s.cmp / s.att * 100) : 0}%)<br>${s.pyd} yds · ${s.ptd} TD · ${s.int} INT</div></div>
+      <div class="m-card"><h3 class="m-h3">Career</h3><div class="m-small" style="line-height:1.7">${(car.gp || 0) + s.gp} games · ${(car.pyd || 0) + s.pyd} yds · ${(car.ptd || 0) + s.ptd} TD · ${(car.int || 0) + s.int} INT</div></div>
+    </div></div>`;
+  on(box, '[data-up]', (b) => { if (LG.spendPoint(L, b.dataset.up)) { save(); go('hub', { tab: 'qb' }); } });
+};
+TABS.history = (box) => {
+  const H = L.history; const recs = Object.values(H.records);
+  box.innerHTML = `<div class="m-grid" style="grid-template-columns:1fr 1fr;align-items:start">
+    <div class="m-card"><h3 class="m-h3">Champions</h3>${H.champions.map((c) => `<div class="m-small m-row" style="gap:6px;margin-bottom:4px">${c.year} ${badge(c.team, 'sm')} ${esc(LG.teamLabel(L, c.team))}</div>`).join('') || '<div class="m-muted m-small">No seasons finished yet.</div>'}</div>
+    <div class="m-card"><h3 class="m-h3">MVPs</h3>${H.mvps.map((m) => `<div class="m-small" style="margin-bottom:4px;${m.isUser ? 'color:#ffcf3d;font-weight:800' : ''}">${m.year} · ${esc(m.name)} (${m.pos}, ${esc(LG.teamInfo(L, m.team).abbr)})</div>`).join('') || '<div class="m-muted m-small">—</div>'}
+      <h3 class="m-h3" style="margin-top:10px">Rookie of the Year</h3>${H.roty.map((m) => `<div class="m-small" style="margin-bottom:4px;${m.isUser ? 'color:#ffcf3d;font-weight:800' : ''}">${m.year} · ${esc(m.name)} (${m.pos})</div>`).join('') || '<div class="m-muted m-small">—</div>'}</div>
+    <div class="m-card"><h3 class="m-h3">Single-season records</h3>${recs.map((r) => `<div class="m-small" style="margin-bottom:4px;${r.isUser ? 'color:#ffcf3d;font-weight:800' : ''}">${r.label}: <b>${r.v}</b> · ${esc(r.name)} (${r.year})</div>`).join('') || '<div class="m-muted m-small">—</div>'}</div>
+    <div class="m-card"><h3 class="m-h3">Your seasons</h3>${H.userSeasons.map((u) => `<div class="m-small" style="margin-bottom:4px">${u.year} · ${esc(LG.teamInfo(L, u.team).abbr)} ${u.w}-${u.l} · ${u.pyd} yds, ${u.ptd} TD ${u.champ ? '<span class="m-tag gold">Champs</span>' : ''} ${u.mvp ? '<span class="m-tag blue">MVP</span>' : ''}</div>`).join('') || '<div class="m-muted m-small">—</div>'}</div>
+  </div>`;
+};
+TABS.hubsettings = (box) => {
+  const seg = (key, opts) => `<div class="seg2">${opts.map(([v, t]) => `<button data-k="${key}" data-v="${v}" class="${String(L.settings[key]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  box.innerHTML = `<div class="m-card"><div class="m-grid" style="grid-template-columns:1fr 1fr;gap:14px">
+    <div><h3 class="m-h3">Quarter length</h3>${seg('qLen', [[2, '2 min'], [3, '3 min'], [4, '4 min'], [5, '5 min']])}</div>
+    <div><h3 class="m-h3">Difficulty</h3>${seg('difficulty', [['rookie', 'Rookie'], ['pro', 'Pro'], ['allpro', 'All-Pro'], ['legend', 'Legend']])}</div></div>
+    <p class="m-small m-muted">Season length is locked for this career (${L.settings.seasonLen} games). Graphics are in the in-game pause menu.</p>
+    <div class="m-row" style="margin-top:10px"><button class="m-btn center" style="flex:1" data-snd>Sound: ${soundEnabled() ? 'On' : 'Off'}</button><button class="m-btn center" style="flex:1" data-mus>Menu music: ${musicEnabled() ? 'On' : 'Off'}</button></div>
+    <button class="m-btn" style="margin-top:10px" data-edit>Open team editor</button></div>`;
+  on(box, '[data-k]', (b) => { L.settings[b.dataset.k] = isNaN(+b.dataset.v) ? b.dataset.v : +b.dataset.v; save(); TABS.hubsettings(box); });
+  on(box, '[data-edit]', () => go('editor', { back: 'hub' }));
+  wireSound(box, () => TABS.hubsettings(box));
+};
+
+// ---------------- playing a game ----------------
+function playUserGame() {
+  if (!window.QBGame) return toast('Still loading players…');
+  const pg = LG.pregame(L);
+  window.QBGame.start(pg, (res) => {
+    const out = LG.finishUserGame(L, res);
+    LG.simRestOfWeek(L); save();
+    go('postgame', { res, out, pg });
+  });
+}
+SCREENS.postgame = ({ res, out, pg }) => {
+  const l = res.line; const won = res.myScore > res.oppScore;
+  const s = screen(`<div class="m-grow" style="display:flex;gap:20px;align-items:center;justify-content:center">
+    <div class="m-card pop" style="width:320px;text-align:center">
+      <h3 class="m-h3">${esc(pg.label)} · Final</h3>
+      <div class="m-row" style="justify-content:center;gap:16px;margin:8px 0">${badge(pg.me.id, 'lg')}<div style="font-size:34px;font-weight:900">${res.myScore}<span class="m-muted"> - </span>${res.oppScore}</div>${badge(pg.opp.id, 'lg')}</div>
+      <div style="font-size:22px;font-weight:900;color:${won ? '#2fbf71' : res.myScore === res.oppScore ? '#fff' : '#e2554a'}">${won ? 'Victory' : res.myScore === res.oppScore ? 'Tie' : 'Defeat'}</div>
+      <div class="m-small m-muted" style="margin-top:6px">${l.cmp}/${l.att} · ${l.pyd} yds · ${l.ptd} TD · ${l.int} INT</div></div>
+    <div class="m-card pop" style="width:300px;animation-delay:.15s">
+      <h3 class="m-h3">Progress</h3>
+      <div style="font-size:26px;font-weight:900;color:#ffcf3d">+${out.xp} XP</div>
+      ${out.levels ? `<div class="m-tag gold" style="margin:6px 0">Level up! ${out.levels} new point${out.levels > 1 ? 's' : ''}</div>` : ''}
+      ${out.story ? `<div class="m-small" style="margin-top:8px"><b>${esc(out.story.title)}:</b> ${esc(out.story.challenge.text)} — ${out.storyOk ? '<span style="color:#2fbf71;font-weight:800">Done! +40 XP</span>' : '<span style="color:#e2554a;font-weight:800">Missed</span>'}</div>` : ''}
+      <button class="m-btn gold center" style="width:100%;margin-top:12px" id="cont">${out.levels ? 'Spend points' : 'Continue'}</button>
+    </div></div>`);
+  s.querySelector('#cont').onclick = () => go('hub', { tab: out.levels ? 'qb' : 'week' });
+};
+
+// ---------------- offseason ----------------
+SCREENS.offseason = () => {
+  const champ = L.history.champions[0]; const mvp = L.history.mvps[0]; const roty = L.history.roty[0]; const mine = L.history.userSeasons[0];
+  const s = screen(`<div class="m-row" style="margin-bottom:10px"><h2 class="m-h" style="margin:0">${L.year} season complete</h2><button class="m-btn" style="margin-left:auto" data-tab>League pages</button></div>
+    <div class="m-grow m-grid" style="grid-template-columns:repeat(3,1fr);align-items:start">
+      <div class="m-card pop" style="text-align:center"><h3 class="m-h3">Champion</h3>${badge(champ.team, 'lg')}<div style="font-weight:900;font-size:17px;margin-top:6px">${esc(LG.teamLabel(L, champ.team))}</div></div>
+      <div class="m-card pop" style="animation-delay:.1s"><h3 class="m-h3">Awards</h3><div class="m-small" style="line-height:1.7"><b>MVP:</b> ${mvp ? esc(mvp.name) + ` (${mvp.pos})` : '—'}<br><b>Rookie of the Year:</b> ${roty ? esc(roty.name) + ` (${roty.pos})` : '—'}</div></div>
+      <div class="m-card pop" style="animation-delay:.2s"><h3 class="m-h3">Your season</h3><div class="m-small" style="line-height:1.7">${mine.w}-${mine.l} · ${mine.pyd} yds · ${mine.ptd} TD · ${mine.int} INT${mine.champ ? '<br><span class="m-tag gold">Champions</span>' : ''}${mine.mvp ? ' <span class="m-tag blue">MVP</span>' : ''}</div></div>
+    </div>
+    <div class="m-row" style="justify-content:flex-end"><button class="m-btn gold" id="next">Start the offseason</button></div>`);
+  on(s, '[data-tab]', () => { hubTab = 'standings'; SCREENS.hub(); });
+  s.querySelector('#next').onclick = () => {
+    const r = LG.runOffseason(L); save();
+    go(r.expired ? 'freeAgency' : 'tradeRequest');
+  };
+};
+SCREENS.tradeRequest = () => {
+  const s = screen(`<div class="m-grow" style="display:flex;align-items:center;justify-content:center">
+    <div class="m-card" style="width:440px"><h2 class="m-h">Offseason · ${L.year}</h2>
+      <p class="m-muted">You have ${L.user.contract.years} year${L.user.contract.years === 1 ? '' : 's'} left with ${esc(LG.teamLabel(L, L.user.teamId))}. Stay put, or ask for a trade?</p>
+      <div class="m-row"><button class="m-btn gold center" style="flex:1" id="stay">Stay</button><button class="m-btn center" style="flex:1" id="trade">Request a trade</button></div></div></div>`);
+  s.querySelector('#stay').onclick = finishOffseason;
+  s.querySelector('#trade').onclick = () => go('offers', { kind: 'trade' });
+};
+SCREENS.freeAgency = () => {
+  const s = screen(`<div class="m-grow" style="display:flex;align-items:center;justify-content:center">
+    <div class="m-card" style="width:460px"><h2 class="m-h">Your contract is up</h2>
+      <p class="m-muted">Re-sign with ${esc(LG.teamLabel(L, L.user.teamId))}, or test free agency and see who calls?</p>
+      <div class="m-row"><button class="m-btn gold center" style="flex:1" id="re">Re-sign</button><button class="m-btn center" style="flex:1" id="fa">Free agency</button></div></div></div>`);
+  s.querySelector('#re').onclick = () => go('contract', { team: L.user.teamId, kind: 'resign' });
+  s.querySelector('#fa').onclick = () => go('offers', { kind: 'fa' });
+};
+SCREENS.offers = ({ kind }) => {
+  const ids = LG.offers(L, 3);
+  const s = screen(`${header(kind === 'trade' ? 'Trade offers' : 'Free agency offers', kind === 'trade' ? 'tradeRequest' : 'freeAgency')}
+    <div class="m-grow m-grid" style="grid-template-columns:repeat(3,1fr);align-items:start">
+      ${ids.map((id) => { const t = L.teams.find((x) => x.id === id); const ti = LG.teamInfo(L, id); return `<div class="m-card click" data-team="${id}" style="text-align:center">${badge(id, 'lg')}<div style="font-weight:900;font-size:17px;margin:6px 0">${esc(ti.city)} ${esc(ti.name)}</div>${ratings(t)}<div class="m-small m-muted" style="margin-top:6px">Last season ${rec(t)}</div></div>`; }).join('')}
+    </div>`);
+  wireBack(s);
+  on(s, '[data-team]', (b) => go('contract', { team: b.dataset.team, kind }));
+};
+function finishOffseason() { LG.startSeason(L); save(); toast(`The ${L.year} season begins`); go('hub', { tab: 'week' }); }
+
+// ---------------- team editor ----------------
+SCREENS.editor = (arg = {}) => {
+  const back = arg.back || 'home';
+  const s = screen(`${header('Team editor', back)}
+    <p class="m-small m-muted" style="margin:-4px 0 8px 50px">Rename any team or change colors. Edits are saved on this phone only and apply to every career.</p>
+    <div class="m-grow m-scroll"><div class="m-grid" style="grid-template-columns:repeat(4,1fr)">
+      ${TEAMS.map((t) => { const ti = LG.teamInfo(L, t.id); return `<div class="m-card click" data-team="${t.id}" style="display:flex;gap:8px;align-items:center;padding:8px">${badge(t.id)}<div style="min-width:0"><div class="m-small m-muted">${esc(ti.city)}</div><div style="font-weight:900;font-size:14px">${esc(ti.name)}</div></div></div>`; }).join('')}
+    </div></div>`);
+  wireBack(s);
+  on(s, '[data-team]', (b) => go('editTeam', { id: b.dataset.team, back }));
+};
+SCREENS.editTeam = ({ id, back }) => {
+  const ti = LG.teamInfo(L, id);
+  const roster = L ? Object.values(L.players).filter((p) => p.team === id && !p.isUser) : [];
+  const s = screen(`${header('Edit team', 'editor')}
+    <div class="m-grow m-scroll"><div class="m-grid" style="grid-template-columns:1fr 1fr;align-items:start">
+      <div class="m-card">
+        <div class="m-row" style="margin-bottom:10px">${badge(id, 'lg')}<div class="m-muted m-small">Changes show up everywhere: menus, standings, uniforms and end zones.</div></div>
+        <h3 class="m-h3">City</h3><input class="m-input" id="city" value="${esc(ti.city)}" maxlength="18">
+        <h3 class="m-h3" style="margin-top:8px">Team name</h3><input class="m-input" id="name" value="${esc(ti.name)}" maxlength="16">
+        <div class="m-row" style="margin-top:8px"><div style="flex:1"><h3 class="m-h3">Abbreviation</h3><input class="m-input" id="abbr" value="${esc(ti.abbr)}" maxlength="3"></div>
+          <div><h3 class="m-h3">Primary</h3><input type="color" id="c1" value="${ti.c1}" style="width:60px;height:44px;border:0;background:none"></div>
+          <div><h3 class="m-h3">Secondary</h3><input type="color" id="c2" value="${ti.c2}" style="width:60px;height:44px;border:0;background:none"></div></div>
+        <div class="m-row" style="margin-top:12px"><button class="m-btn gold center" style="flex:1" id="sv">Save</button><button class="m-btn center" id="rs">Reset</button></div>
+      </div>
+      <div class="m-card"><h3 class="m-h3">Players ${L ? '' : '(open a career to rename players)'}</h3>
+        ${roster.map((p) => `<div class="m-row" style="margin-bottom:6px"><span class="m-tag" style="width:44px;text-align:center">${p.pos}</span><input class="m-input" style="padding:7px;font-size:14px" data-pf="${p.id}" value="${esc(p.first)}"><input class="m-input" style="padding:7px;font-size:14px" data-pl="${p.id}" value="${esc(p.last)}"></div>`).join('')}
+      </div></div></div>`);
+  wireBack(s);
+  s.querySelector('#sv').onclick = () => {
+    const v = (k) => s.querySelector('#' + k).value.trim();
+    LG.saveTeamEdit(id, { city: v('city') || ti.city, name: v('name') || ti.name, abbr: (v('abbr') || id).toUpperCase(), c1: v('c1'), c2: v('c2') });
+    if (L) { s.querySelectorAll('[data-pf]').forEach((i) => { L.players[i.dataset.pf].first = i.value.trim() || L.players[i.dataset.pf].first; });
+      s.querySelectorAll('[data-pl]').forEach((i) => { L.players[i.dataset.pl].last = i.value.trim() || L.players[i.dataset.pl].last; }); save(); }
+    toast('Saved'); go('editor', { back });
+  };
+  s.querySelector('#rs').onclick = () => { LG.resetTeamEdit(id); toast('Reset to default'); go('editTeam', { id, back }); };
+};
+
+// ---------------- settings & quick play ----------------
+function wireSound(box, redraw) {
+  on(box, '[data-snd]', () => { initAudio(); setSound(!soundEnabled()); redraw(); });
+  on(box, '[data-mus]', () => { initAudio(); setMusic(!musicEnabled()); redraw(); });
+}
+SCREENS.settings = () => {
+  const d = localStorage.getItem('qbsim_diff') || 'pro';
+  const s = screen(`${header('Settings', 'home')}
+    <div class="m-card" style="max-width:560px"><h3 class="m-h3">Quick play difficulty</h3>
+      <div class="seg2">${[['rookie', 'Rookie'], ['pro', 'Pro'], ['allpro', 'All-Pro'], ['legend', 'Legend']].map(([v, t]) => `<button data-d="${v}" class="${d === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <p class="m-small m-muted">Careers keep their own difficulty and quarter length (change them in the career's Settings tab). Graphics are in the in-game pause menu.</p><div class="m-row" style="margin-top:10px"><button class="m-btn center" style="flex:1" data-snd>Sound: ${soundEnabled() ? 'On' : 'Off'}</button><button class="m-btn center" style="flex:1" data-mus>Menu music: ${musicEnabled() ? 'On' : 'Off'}</button></div></div>`);
+  wireBack(s);
+  on(s, '[data-d]', (b) => { localStorage.setItem('qbsim_diff', b.dataset.d); go('settings'); });
+  wireSound(s, () => go('settings'));
+};
+function quickPlay() {
+  if (!window.QBGame) return toast('Still loading players…');
+  const ids = TEAMS.map((t) => t.id).sort(() => Math.random() - 0.5);
+  const me = LG.teamInfo(null, ids[0]), opp = LG.teamInfo(null, ids[1]);
+  window.QBGame.start({ home: true, me, opp, myDef: 76, oppOff: 76, qLen: 3, difficulty: localStorage.getItem('qbsim_diff') || 'pro', attrs: null, label: 'Quick play' },
+    (res) => { toast(`Final: ${me.abbr} ${res.myScore} - ${opp.abbr} ${res.oppScore}`); go('home'); });
+}
+
+// boot
+const q = new URLSearchParams(location.search);
+if (q.has('demo')) {
+  // dev: build a sample career and jump to a screen (used for screenshots)
+  slot = 3;
+  L = LG.newLeague({ qbFirst: 'Jalen', qbLast: 'Carter', archetype: 'gunslinger', college: 'OSU', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'top3' });
+  const d = q.get('demo');
+  if (d === 'draft') go('draft');
+  else {
+    const o = LG.draftOptions(L)[0]; LG.signWithTeam(L, o.id, 3, o.pick); LG.createRival(L, o.pick); L.user.starter = true; LG.startSeason(L);
+    for (let i = 0; i < (+q.get('weeks') || 0); i++) {
+      if (LG.userPlaysThisWeek(L)) LG.finishUserGame(L, { myScore: 27, oppScore: 20, line: { cmp: 22, att: 31, pyd: 286, ptd: 2, int: 1 } });
+      LG.simRestOfWeek(L);
+    }
+    if (d === 'offseason') { while (L.phase !== 'offseason') { if (LG.userPlaysThisWeek(L)) LG.finishUserGame(L, { myScore: 27, oppScore: 20, line: { cmp: 22, att: 31, pyd: 286, ptd: 2, int: 1 } }); LG.simRestOfWeek(L); } go('offseason'); }
+    else if (d === 'home' || d === 'newCareer' || d === 'editor') { if (d !== 'home') go(d); else go('home'); }
+    else go('hub', { tab: d });
+    if (q.has('autoplay')) setTimeout(() => { playUserGame(); if (q.get('autoplay') === 'sim') setTimeout(() => window.QBGame.simRest(), 1500); }, 300);
+  }
+} else go('home');
+window.QBMenu = { go, get L() { return L; } };

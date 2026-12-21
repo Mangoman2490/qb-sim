@@ -1,0 +1,12 @@
+<!doctype html><html><head><script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/addons/" } }</script></head><body>
+<pre id="o">working</pre>
+<script type="module">
+import { loadPlayerModels } from '../src/players3d.js';
+import { loadPaddedModel, exportTPoseOBJ } from '../src/padded3d.js';
+await loadPlayerModels('../assets/players.glb');
+await loadPaddedModel('../assets/models/football-player-padded.glb');
+const { obj, mtl } = exportTPoseOBJ();
+await fetch('/save/football-player-tpose.obj', { method: 'POST', body: obj });
+await fetch('/save/football-player-tpose.mtl', { method: 'POST', body: mtl });
+document.getElementById('o').textContent = 'saved ' + obj.length;
+</script></body></html>
