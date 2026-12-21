@@ -1,10 +1,10 @@
-// QB Sim menus (landscape): home, saves, new career, draft, season hub, news, MVP race,
+// QB Snap menus (landscape): home, saves, new career, draft, season hub, news, MVP race,
 // standings, leaders, my QB, history, team editor, settings, offseason.
 import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../league/data.js';
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 celebrations'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 QB Snap'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -45,7 +45,7 @@ SCREENS.home = () => {
   const s = screen(`
     <div class="stripes"></div>
     <div class="hero">
-      <h1 class="m-title">QB <span>SIM</span></h1>
+      <h1 class="m-title">QB <span>SNAP</span></h1>
       <div class="m-muted m-small" style="position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom))">build ${BUILD}</div>
       <div class="m-muted" style="font-size:16px;max-width:360px">Read the defense from the pocket. Build a career. Chase the MVP.</div>
     </div>

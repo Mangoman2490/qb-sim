@@ -1,6 +1,6 @@
 {
-  "name": "QB Sim",
-  "short_name": "QB Sim",
+  "name": "QB Snap",
+  "short_name": "QB Snap",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

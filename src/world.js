@@ -124,7 +124,7 @@ function ribbonCanvas(team) {
     const x0 = k * 256;
     g.fillStyle = team.c1; g.fillRect(x0 + 6, 10, 26, 28);
     g.fillStyle = team.c2; g.fillRect(x0 + 34, 10, 8, 28);
-    g.fillStyle = '#f5f7fa'; g.fillText(k % 2 ? 'QB SIM' : String(team.abbr || '').toUpperCase(), x0 + 54, 25);
+    g.fillStyle = '#f5f7fa'; g.fillText(k % 2 ? 'QB SNAP' : String(team.abbr || '').toUpperCase(), x0 + 54, 25);
   }
   return c;
 }
