@@ -147,6 +147,8 @@ export function startSeason(L) {
   L._snap = {}; L.mvpLast = []; L.mvpPrev = [];
   const ids = L.teams.map((t) => t.id).sort(() => R() - 0.5);
   L.schedule = roundRobin(ids).sort(() => R() - 0.5).slice(0, L.settings.seasonLen);
+  for (const t of L.teams) t.fired = false;
+  L.power = null; updatePower(L);
   planStories(L);
   addNews(L, `The ${L.year} season kicks off. ${teamLabel(L, favorite(L))} open as title favorites.`, 'season');
 }
@@ -171,7 +173,20 @@ function scorePoints(mean) {
   const td = Math.floor(pts / 7), fg = Math.round((pts - td * 7) / 3);
   return td * 7 + fg * 3;
 }
-const add = (p, k, v) => { p.season[k] += v; };
+// GL collects this game's stat lines (box score) while a game is simmed
+let GL = null;
+const add = (p, k, v) => { p.season[k] += v; if (GL && v) { const o = GL[p.id] || (GL[p.id] = { t: p.team }); o[k] = (o[k] || 0) + v; } };
+
+// ESPN PPR scoring: 1 pt per 25 pass yds, 4 per pass TD, -2 per INT, 1 per 10 rush/rec yds, 6 per rush/rec TD, 1 per catch
+export const fpts = (s) => s ? Math.round(((s.pyd || 0) * 0.04 + (s.ptd || 0) * 4 - (s.int || 0) * 2 + ((s.ryd || 0) + (s.yds || 0)) * 0.1 + ((s.rtd || 0) + (s.rectd || 0)) * 6 + (s.rec || 0)) * 10) / 10 : 0;
+export const FANTASY_POS = ['QB', 'RB', 'WR', 'TE'];
+// every game a player has a line in this season (regular season + playoffs)
+export function gameLog(L, pid) {
+  const out = [];
+  L.schedule.forEach((wk, i) => { for (const g of wk) if (g.box?.[pid]) out.push({ wk: i + 1, g, s: g.box[pid] }); });
+  for (const g of L.playoffs?.results || []) if (g.box?.[pid]) out.push({ wk: g.round, g, s: g.box[pid] });
+  return out;
+}
 
 // Fill stat lines for one team's offense and the other team's defense.
 function boxScore(L, offId, defId, pts, userLine = null) {
@@ -230,8 +245,10 @@ export function simGame(L, g, opts = {}) {
   let hs = opts.hs ?? scorePoints(hm), as = opts.as ?? scorePoints(am);
   if (hs === as && opts.hs === undefined && R() < 0.85) (R() < 0.5 ? (hs += 3) : (as += 3));
   g.result = { hs, as };
+  GL = {};
   boxScore(L, g.home, g.away, hs, opts.userTeam === g.home ? opts.userLine : null);
   boxScore(L, g.away, g.home, as, opts.userTeam === g.away ? opts.userLine : null);
+  g.box = GL; GL = null;
   if (!opts.playoff) {
     const H = L.teams.find((t) => t.id === g.home), A = L.teams.find((t) => t.id === g.away);
     H.pf += hs; H.pa += as; A.pf += as; A.pa += hs;
@@ -304,13 +321,18 @@ export function simRestOfWeek(L) {
     if (mine && !L.user.starter) teamRecapBackup(L, g);
   }
   const hurt = injuries(L, L.teams.map((t) => t.id));
-  for (const p of Object.values(L.players)) if (p.inj > 0 && !hurt.includes(p)) p.inj--;
+  for (const p of Object.values(L.players)) if (p.inj > 0 && !hurt.includes(p)) { p.inj--; if (!p.inj) p.outWhy = null; }
   weeklyNews(L, games, hurt);
+  L.halftime = null; // a half-played game can't be resumed once the week is over
   if (L.phase === 'regular') {
+    playersOfWeek(L, games);
+    backgroundStories(L);
     updateMvp(L);
+    updatePower(L);
     L.week++;
     if (L.week >= L.schedule.length) { startPlayoffs(L); return; }
     maybePlayoffStory(L);
+    maybeMatchupStory(L);
   } else advancePlayoffs(L);
 }
 
@@ -355,6 +377,7 @@ function advancePlayoffs(L) {
     const { hs, as } = g.result; let win = hs > as ? g.home : as > hs ? g.away : (R() < 0.5 ? g.home : g.away);
     if (hs === as) g.result[win === g.home ? 'hs' : 'as'] += 3;
     const lose = win === g.home ? g.away : g.home;
+    if (lose === L.user.teamId) L.user.lastElim = { team: win, year: L.year, round: P.roundName };
     P.results.push({ round: P.roundName, ...g, winner: win });
     for (const c of ['AFC', 'NFC']) P.alive[c] = P.alive[c].filter((x) => x !== lose);
     g.winner = win;
@@ -482,9 +505,21 @@ function planStories(L) {
   }
   const d = cand.find((c) => c.div && !used.has(c.w));
   if (d && L.stories.filter((s) => s.year === L.year).length < 3) put(d.w, { kind: 'rivalry', title: 'Rivalry game', text: `Division rival ${teamInfo(L, d.opp).city} is in town. This one's for bragging rights.`, challenge: { kind: 'win', text: 'Win the game' }, winText: `${teamInfo(L, L.user.teamId).name} take the rivalry game behind ${pname(me)}.`, loseText: `${teamInfo(L, d.opp).name} win the rivalry round. Fans won't forget it.` });
+  // revenge game against a team you left
+  const rv2 = cand.find((c) => !used.has(c.w) && (L.user.formerTeams || []).includes(c.opp));
+  if (rv2) put(rv2.w, { kind: 'revenge', title: 'Revenge game', text: `First time facing your old team, the ${teamInfo(L, rv2.opp).name}. They let you walk. Make them regret it.`, challenge: { kind: 'pyd', n: 250, text: 'Throw for 250+ yards' }, winText: `${pname(me)} gets his revenge on the ${teamInfo(L, rv2.opp).name}.`, loseText: `The ${teamInfo(L, rv2.opp).name} get the last laugh against their former QB.` });
+  // rematch with the team that ended last season
+  const le = L.user.lastElim; const rm = le && le.year === L.year - 1 && cand.find((c) => !used.has(c.w) && c.opp === le.team);
+  if (rm) put(rm.w, { kind: 'rematch', title: 'Playoff rematch', text: `The ${teamInfo(L, rm.opp).name} ended your season in last year's ${le.round}. You haven't forgotten.`, challenge: { kind: 'win', text: 'Win the rematch' }, winText: `Payback: ${teamInfo(L, L.user.teamId).name} beat the team that knocked them out.`, loseText: `The ${teamInfo(L, rm.opp).name} own you again.` });
+  // one prime-time game against a top team
+  const top = [...L.teams].sort((a, b) => teamOvr(b) - teamOvr(a)).slice(0, 10).map((t) => t.id);
+  const pt = cand.filter((c) => !used.has(c.w) && top.includes(c.opp) && ![...used].some((u) => Math.abs(u - c.w) < 2)).sort(() => R() - 0.5)[0];
+  if (pt && R() < 0.75) { const ch = pick([{ kind: 'pyd', n: 250, text: 'Throw for 250+ yards' }, { kind: 'ptd', n: 3, text: 'Throw 3+ touchdowns' }, { kind: 'noint', text: 'Throw no interceptions' }]);
+    put(pt.w, { kind: 'primetime', title: 'Prime time', text: `Sunday night, national TV, against the ${teamInfo(L, pt.opp).name}. The whole league is watching.`, challenge: ch, winText: `${pname(me)} shines under the prime-time lights.`, loseText: `A rough night on national TV for ${pname(me)}.` }); }
+  // the TV analyst only shows up some seasons
   const spread = cand.filter((x) => !used.has(x.w)).sort(() => R() - 0.5);
-  while (L.stories.filter((s) => s.year === L.year).length < 3) {
-    const c = spread.find((x) => !used.has(x.w) && ![...used].some((u) => Math.abs(u - x.w) < 2)) || spread.find((x) => !used.has(x.w)); if (!c) break;
+  if (R() < 0.5 && L.stories.filter((s) => s.year === L.year).length < 4) {
+    const c = spread.find((x) => !used.has(x.w) && ![...used].some((u) => Math.abs(u - x.w) < 2)); if (!c) return;
     const ch = pick(CHALLENGES);
     put(c.w, { kind: 'analyst', title: `${ANALYST.name} calls you out`, text: `On "${ANALYST.show}", ${ANALYST.name} says ${me.last} "can't read a defense to save his life." Prove him wrong against ${teamInfo(L, c.opp).city}.`, challenge: ch, winText: `${ANALYST.name} on ${me.last}: "Okay. Maybe I was a little early on that one."`, loseText: `${ANALYST.name}: "Told you. ${me.last} isn't the guy."` });
   }
@@ -530,6 +565,10 @@ function finishSeason(L, champ) {
   }
   addNews(L, `${teamLabel(L, champ)} win Super Bowl ${L.year}!`, 'season');
   if (mp) addNews(L, `${fullName(mp)} (${mp.pos}, ${teamInfo(L, mp.team).abbr}) is the ${L.year} MVP.`, 'mvp');
+  if (mp) award(L, mp, 'mvp', 'MVP');
+  if (roty) award(L, roty.p, 'roty', 'Rookie of the Year');
+  for (const p of Object.values(L.players)) if (p.team === champ && !p.retired) award(L, p, 'sb', 'Super Bowl champion');
+  seasonAwards(L, mp);
 }
 
 // Aging, progression, retirements, contracts. Returns info for the offseason screen.
@@ -541,8 +580,9 @@ export function runOffseason(L) {
     if (p.isUser) continue;
     const d = p.age <= 26 ? rint(0, 4) : p.age <= 30 ? rint(-1, 2) : p.age <= 33 ? rint(-4, 0) : rint(-7, -2);
     p.rating = clamp(p.rating + d, 50, Math.max(p.pot, 70));
-    if (p.age >= 36 || (p.age >= 33 && R() < 0.25)) { p.retired = true; p.team = null; }
+    if (p.age >= 36 || (p.age >= 33 && R() < 0.25)) { p.lastTeam = p.team; p.retired = true; p.team = null; }
   }
+  hallOfFame(L);
   // forget retired players (history keeps their names) so saves stay small
   for (const [id, p] of Object.entries(L.players)) if (p.retired && !p.isUser && id !== L.user.rival) delete L.players[id];
   // fill any star slots opened by retirements with rookies
@@ -564,10 +604,204 @@ export function offers(L, n = 3) {
 }
 export function changeTeam(L, teamId, years) {
   const old = L.user.teamId;
+  if (old && old !== teamId) L.user.formerTeams = [...new Set([...(L.user.formerTeams || []), old])];
   signWithTeam(L, teamId, years);
   addNews(L, `${fullName(L.players[L.user.pid])} signs a ${years}-year deal with ${teamLabel(L, teamId)}${old && old !== teamId ? `, leaving ${teamInfo(L, old).city}` : ''}.`, 'move');
 }
 export function resign(L, years) { L.user.contract = { years, signed: L.year }; addNews(L, `${fullName(L.players[L.user.pid])} re-signs with ${teamLabel(L, L.user.teamId)} for ${years} years.`, 'move'); }
+
+// ---------------- awards ----------------
+const AWARD_XP = { pow: 30, probowl: 60, allpro: 120, opoy: 120, dpoy: 120, mvp: 200, roty: 80, sb: 150 };
+function award(L, p, k, label, extra = {}) {
+  if (!p) return;
+  (p.awards ||= []).push({ y: L.year, k, label, ...extra });
+  if (p.isUser && AWARD_XP[k]) { gainXP(L, AWARD_XP[k]); addNews(L, `${label}: +${AWARD_XP[k]} XP for ${pname(p)}.`, 'user'); }
+}
+export const awardCount = (p, k) => (p.awards || []).filter((a) => a.k === k).length;
+// how good a stat line is for a player's position (used for Pro Bowl / All-Pro / Hall of Fame)
+function posScore(p, s = p.season) {
+  if (!s) return 0;
+  switch (p.pos) {
+    case 'QB': return (s.pyd || 0) * 0.04 + (s.ptd || 0) * 4 - (s.int || 0) * 2 + (s.ryd || 0) * 0.1 + (s.rtd || 0) * 6;
+    case 'RB': case 'WR': case 'TE': return fpts(s);
+    case 'EDGE': return (s.sacks || 0) * 5 + (s.tkl || 0) * 0.6 + (s.dint || 0) * 6;
+    case 'LB': return (s.tkl || 0) + (s.sacks || 0) * 4 + (s.dint || 0) * 6;
+    default: return (s.dint || 0) * 7 + (s.tkl || 0) * 0.8 + (s.sacks || 0) * 4;
+  }
+}
+const defScore = (s) => (s.sacks || 0) * 4 + (s.dint || 0) * 5 + (s.tkl || 0) * 0.3;
+const offWeek = (p, s) => p.pos === 'QB' ? fpts(s) * 0.8 : fpts(s); // QBs score the most fantasy points, so weigh them down a bit
+
+// Players of the Week: offense and defense, one each per conference, from this week's box scores
+function playersOfWeek(L, games) {
+  const lines = {};
+  for (const g of games) for (const [pid, s] of Object.entries(g.box || {})) lines[pid] = s;
+  const conf = (p) => L.teams.find((t) => t.id === p.team)?.conf;
+  const picks = [];
+  for (const c of ['AFC', 'NFC']) {
+    const ps = Object.entries(lines).map(([pid, s]) => ({ p: L.players[pid], s })).filter((x) => x.p && conf(x.p) === c);
+    const o = ps.filter((x) => FANTASY_POS.includes(x.p.pos)).sort((a, b) => offWeek(b.p, b.s) - offWeek(a.p, a.s))[0];
+    const d = ps.filter((x) => !FANTASY_POS.includes(x.p.pos)).sort((a, b) => defScore(b.s) - defScore(a.s))[0];
+    if (o) { award(L, o.p, 'pow', `${c} Offensive Player of the Week`, { w: L.week + 1 }); picks.push(o); }
+    if (d && defScore(d.s) >= 4) award(L, d.p, 'pow', `${c} Defensive Player of the Week`, { w: L.week + 1 });
+  }
+  if (picks.length) addNews(L, `Players of the Week: ${picks.map(({ p, s }) => `${pname(p)} (${p.pos}, ${teamInfo(L, p.team).abbr}, ${fpts(s)} pts)`).join(' and ')}.`, 'award');
+}
+
+// season awards: OPOY, DPOY, All-Pro (league-wide) and Pro Bowl (per conference)
+const ALL_PRO = { QB: 1, RB: 1, WR: 2, TE: 1, EDGE: 2, LB: 2, CB: 2, S: 2 };
+const PRO_BOWL = { QB: 2, RB: 2, WR: 3, TE: 2, EDGE: 2, LB: 2, CB: 2, S: 2 };
+function seasonAwards(L, mvp) {
+  const min = Math.ceil(L.settings.seasonLen / 2);
+  const pool = Object.values(L.players).filter((p) => p.team && !p.retired && p.season.gp >= min);
+  const rank = (arr) => arr.sort((a, b) => posScore(b) - posScore(a) || b.rating - a.rating);
+  const opoy = pool.filter((p) => FANTASY_POS.includes(p.pos) && p !== mvp).sort((a, b) => offWeek(b, b.season) - offWeek(a, a.season))[0];
+  const dpoy = pool.filter((p) => !FANTASY_POS.includes(p.pos)).sort((a, b) => defScore(b.season) - defScore(a.season))[0];
+  award(L, opoy, 'opoy', 'Offensive Player of the Year'); award(L, dpoy, 'dpoy', 'Defensive Player of the Year');
+  const allPro = [];
+  for (const [pos, n] of Object.entries(ALL_PRO)) for (const p of rank(pool.filter((x) => x.pos === pos)).slice(0, n)) { award(L, p, 'allpro', 'First-team All-Pro'); allPro.push(p); }
+  let pbUser = false;
+  for (const c of ['AFC', 'NFC']) for (const [pos, n] of Object.entries(PRO_BOWL))
+    for (const p of rank(pool.filter((x) => x.pos === pos && L.teams.find((t) => t.id === x.team)?.conf === c)).slice(0, n)) { award(L, p, 'probowl', 'Pro Bowl'); if (p.isUser) pbUser = true; }
+  const card = (p) => p && { name: fullName(p), pos: p.pos, team: p.team, isUser: !!p.isUser, pid: p.id };
+  (L.history.awards ||= []).unshift({ year: L.year, opoy: card(opoy), dpoy: card(dpoy), allPro: allPro.map(card) });
+  if (opoy) addNews(L, `${fullName(opoy)} (${opoy.pos}, ${teamInfo(L, opoy.team).abbr}) is Offensive Player of the Year.`, 'award');
+  if (dpoy) addNews(L, `${fullName(dpoy)} (${dpoy.pos}, ${teamInfo(L, dpoy.team).abbr}) is Defensive Player of the Year.`, 'award');
+  if (pbUser) addNews(L, `${fullName(L.players[L.user.pid])} is headed to the Pro Bowl.`, 'user');
+}
+
+// ---------------- Hall of Fame ----------------
+// A good season at each position scores about 1. Awards add on top. Years before the league started
+// (veterans created mid-career) are estimated from their rating.
+const POS_NORM = { QB: 260, RB: 230, WR: 220, TE: 160, EDGE: 45, LB: 120, CB: 22, S: 22 };
+const HOF_AWARD = { mvp: 6, opoy: 4, dpoy: 4, allpro: 2.5, probowl: 0.8, sb: 1.2, roty: 0.8 };
+export const HOF_LINE = 14;
+export function hofScore(p) {
+  const seasons = [...(p.career || []), ...(p.season?.gp && !p.retired ? [p.season] : [])];
+  let sc = seasons.reduce((a, c) => a + Math.min(1.8, posScore(p, c) / POS_NORM[p.pos]), 0);
+  const unseen = Math.max(0, p.age - 22 - (p.career || []).length);
+  if (!p.isUser) sc += unseen * clamp((p.rating - 70) / 16, 0, 1.4);
+  for (const a of p.awards || []) sc += HOF_AWARD[a.k] || 0;
+  return Math.round(sc * 10) / 10;
+}
+export function careerTotals(p) {
+  const t = emptyStats();
+  for (const c of [...(p.career || []), ...(p.season?.gp && !p.retired ? [p.season] : [])]) for (const k of Object.keys(t)) t[k] += c[k] || 0;
+  return t;
+}
+function hallOfFame(L) {
+  const H = (L.history.hof ||= []);
+  for (const p of Object.values(L.players)) {
+    if (!p.retired || p.hofDone || p.isUser) continue;
+    p.hofDone = true;
+    const sc = hofScore(p);
+    if (sc < HOF_LINE) continue;
+    const t = careerTotals(p);
+    const line = p.pos === 'QB' ? `${t.pyd} pass yds, ${t.ptd} TD` : p.pos === 'RB' ? `${t.ryd} rush yds, ${t.rtd + t.rectd} TD` : ['WR', 'TE'].includes(p.pos) ? `${t.rec} rec, ${t.yds} yds, ${t.rectd} TD` : [t.sacks && `${t.sacks} sacks`, `${t.dint} INT`, t.tkl && `${t.tkl} tkl`].filter(Boolean).join(', ');
+    const aw = ['mvp', 'allpro', 'probowl', 'sb'].map((k) => [k, awardCount(p, k)]).filter(([, n]) => n);
+    H.unshift({ year: L.year, name: fullName(p), pos: p.pos, team: p.lastTeam, line, awards: aw.map(([k, n]) => `${n}x ${{ mvp: 'MVP', allpro: 'All-Pro', probowl: 'Pro Bowl', sb: 'SB champ' }[k]}`).join(', '), score: sc });
+    addNews(L, `Hall of Fame: ${fullName(p)} (${p.pos}) is a first-ballot inductee. ${line}.`, 'award');
+  }
+}
+
+// ---------------- power rankings ----------------
+const powerScore = (t) => { const gp = t.w + t.l + t.t; return winPct(t) * 40 * Math.min(1, gp / 4) + (gp ? (t.pf - t.pa) / gp : 0) * 0.9 + teamOvr(t) * 0.5 + clamp(t.streak, -4, 4) * 0.8; };
+function updatePower(L) {
+  const ids = [...L.teams].sort((a, b) => powerScore(b) - powerScore(a)).map((t) => t.id);
+  L.power = { ids, prev: L.power?.ids || null, week: L.phase === 'regular' ? L.week + 1 : 0, year: L.year };
+}
+// one-line take for a team in the power rankings
+export function powerBlurb(L, id) {
+  const t = L.teams.find((x) => x.id === id); const gp = t.w + t.l + t.t; const ti = teamInfo(L, id);
+  if (!gp) return `${teamOvr(t)} OVR roster. ${t.off >= t.def + 4 ? 'The offense carries this team.' : t.def >= t.off + 4 ? 'Built on defense.' : 'Balanced on both sides.'}`;
+  const diff = t.pf - t.pa; const best = Math.max(...L.teams.map((x) => x.pf - x.pa)); const worst = Math.min(...L.teams.map((x) => x.pf - x.pa));
+  const star = Object.values(L.players).filter((p) => p.team === id && !p.retired && FANTASY_POS.includes(p.pos)).sort((a, b) => fpts(b.season) - fpts(a.season))[0];
+  const st = star && (star.pos === 'QB' ? `${pname(star)} has ${star.season.ptd} TD passes` : star.pos === 'RB' ? `${pname(star)} has ${star.season.ryd} rushing yards` : `${pname(star)} has ${star.season.yds} receiving yards`);
+  if (t.l === 0 && t.w >= 3) return `Still perfect at ${t.w}-0. ${st ? st + '.' : ''}`;
+  if (t.w === 0 && t.l >= 3) return `Winless at 0-${t.l}. Already looking at draft position.`;
+  if (diff === best && diff > 0) return `League-best +${diff} point differential. ${st ? st + '.' : ''}`;
+  if (diff === worst && diff < 0) return `Worst point differential in the league (${diff}).`;
+  if (t.streak >= 3) return `Won ${t.streak} straight. ${st ? st + '.' : ''}`;
+  if (t.streak <= -3) return `Lost ${-t.streak} in a row. The ${ti.name} need answers.`;
+  if (diff > 30) return `${st ? st + ', and the' : 'The'} ${ti.name} are outscoring teams by ${Math.round(diff / gp)} a game.`;
+  if (diff < -30) return `Giving up ${Math.round(t.pa / gp)} points a game.`;
+  return st ? `${st}. ${t.w >= t.l ? 'In the mix.' : 'Needs to string some wins together.'}` : 'Hanging around.';
+}
+
+// ---------------- background storylines (news only, no pregame card) ----------------
+function backgroundStories(L) {
+  const len = L.schedule.length, w = L.week; const me = L.user.teamId;
+  const active = (p) => p.team && !p.retired && !p.isUser && p.id !== L.user.rival;
+  const all = Object.values(L.players).filter(active);
+  // trade deadline, a bit past midseason
+  if (w === Math.floor(len * 0.55)) {
+    const sellers = L.teams.filter((t) => winPct(t) <= 0.4).sort(() => R() - 0.5), buyers = L.teams.filter((t) => winPct(t) >= 0.6).sort(() => R() - 0.5);
+    let made = 0;
+    for (const sl of sellers) {
+      if (made >= rint(1, 3)) break;
+      const star = all.filter((p) => p.team === sl.id && p.rating >= 79 && p.pos !== 'QB' && !p.inj).sort((a, b) => b.rating - a.rating)[0];
+      const by = buyers.find((b) => !b.traded); if (!star || !by) continue;
+      const back = all.filter((p) => p.team === by.id && p.pos === star.pos).sort((a, b) => a.rating - b.rating)[0]; if (!back) continue;
+      star.team = by.id; back.team = sl.id; by.traded = true;
+      const side = ['QB', 'RB', 'WR', 'TE'].includes(star.pos) ? 'off' : 'def';
+      by[side] = clamp(by[side] + 1, 60, 99); sl[side] = clamp(sl[side] - 1, 60, 99);
+      addNews(L, `Trade: ${teamLabel(L, sl.id)} send ${fullName(star)} (${star.pos}, ${star.rating} OVR) to ${teamLabel(L, by.id)} for ${fullName(back)}.`, by.id === me || sl.id === me ? 'user' : 'trade');
+      made++;
+    }
+    for (const t of L.teams) delete t.traded;
+    if (made) addNews(L, 'The trade deadline has passed.', 'trade');
+  }
+  // a young player breaks out
+  if (R() < 0.16) {
+    const p = pick(all.filter((x) => x.age <= 25 && x.rating < 84 && x.season.gp));
+    if (p) { const up = rint(3, 5); p.rating += up; p.pot = Math.max(p.pot, p.rating + 2);
+      addNews(L, `Breakout: ${fullName(p)} (${p.pos}, ${teamInfo(L, p.team).abbr}) is turning heads. Up to ${p.rating} OVR.`, p.team === me ? 'user' : 'buzz'); }
+  }
+  // suspension
+  if (R() < 0.06) {
+    const p = pick(all.filter((x) => x.rating >= 78 && !x.inj));
+    if (p) { p.inj = rint(1, 3); p.outWhy = 'suspended'; addNews(L, `${fullName(p)} (${p.pos}, ${teamInfo(L, p.team).abbr}) is suspended ${p.inj} game${p.inj > 1 ? 's' : ''} for a violation of league policy.`, 'injury'); }
+  }
+  // coach on the hot seat gets fired; the new coach gives a small bump
+  const cold = L.teams.filter((t) => !t.fired && t.id !== me && w >= 4 && winPct(t) <= 0.2).sort(() => R() - 0.5)[0];
+  if (cold && R() < 0.35) { cold.fired = true; cold.off = clamp(cold.off + rint(0, 2), 60, 99); cold.def = clamp(cold.def + rint(0, 2), 60, 99);
+    addNews(L, `${teamLabel(L, cold.id)} fire their head coach after a ${cold.w}-${cold.l}${cold.t ? '-' + cold.t : ''} start.`, 'buzz'); }
+  // your locker room
+  const mine = L.teams.find((t) => t.id === me);
+  if (mine.streak === -3) addNews(L, `Tension in the ${teamInfo(L, me).name} locker room after three straight losses.`, 'buzz');
+  if (mine.streak === 4) addNews(L, `The ${teamInfo(L, me).name} are rolling: four straight wins.`, 'buzz');
+  // contract extension
+  if (R() < 0.1) { const p = pick(all.filter((x) => x.rating >= 85 && x.age <= 29)); if (p) addNews(L, `${fullName(p)} signs a big extension with ${teamLabel(L, p.team)}.`, 'buzz'); }
+}
+
+// ---------------- matchup storylines (get a pregame card + challenge) ----------------
+function maybeMatchupStory(L) {
+  if (L.phase !== 'regular' || !L.user.starter || L.stories.some((s) => s.year === L.year && s.week === L.week)) return;
+  if (L.stories.filter((s) => s.year === L.year).length >= 6) return;
+  const g = userGameThisWeek(L); if (!g) return;
+  const me = L.user.teamId, opp = g.home === me ? g.away : g.home; const ot = L.teams.find((t) => t.id === opp), mt = L.teams.find((t) => t.id === me);
+  const oi = teamInfo(L, opp); const at = g.home === me ? 'comes to town' : 'hosts you';
+  const p = L.players[L.user.pid]; const put = (s) => L.stories.push({ year: L.year, week: L.week, done: false, ...s });
+  const lead = L.mvpLast[0] && L.players[L.mvpLast[0]];
+  if (L.week >= 3 && lead && lead.pos === 'QB' && lead.team === opp && !lead.isUser && R() < 0.8) {
+    return put({ kind: 'mvpduel', title: 'MVP showdown', text: `${fullName(lead)}, the MVP favorite, ${at === 'comes to town' ? 'comes to town' : 'is waiting for you'} with the ${oi.name}. ${lead.season.ptd} TD passes so far. Time to steal some of that spotlight.`,
+      challenge: { kind: 'ptd', n: 2, text: 'Throw 2+ touchdowns' }, winText: `${pname(p)} wins the QB duel with ${pname(lead)}. The MVP race just got interesting.`, loseText: `${pname(lead)} shows why he's the MVP favorite.` });
+  }
+  if (ot.w >= 4 && ot.l === 0 && R() < 0.85) {
+    return put({ kind: 'unbeaten', title: `Undefeated ${oi.name}`, text: `The ${oi.name} are ${ot.w}-0 and everyone's waiting for someone to knock them off. Be that team.`,
+      challenge: { kind: 'win', text: 'Hand them their first loss' }, winText: `${teamInfo(L, me).name} hand the ${oi.name} their first loss of the season.`, loseText: `The ${oi.name} stay perfect.` });
+  }
+  if (mt.w >= 4 && mt.l === 0 && teamOvr(ot) >= 85 && R() < 0.6) {
+    return put({ kind: 'perfect', title: 'Stay perfect', text: `You're ${mt.w}-0. The ${oi.name} are the best team you've seen yet. Everyone says this is where the streak ends.`,
+      challenge: { kind: 'win', text: 'Stay undefeated' }, winText: `Still perfect: ${teamInfo(L, me).name} move to ${mt.w + 1}-0.`, loseText: `The perfect season ends against the ${oi.name}.` });
+  }
+  const left = L.schedule.length - L.week;
+  const sameDiv = ot.conf === mt.conf && ot.div === mt.div;
+  if (sameDiv && left <= 4 && Math.abs(winPct(mt) - winPct(ot)) <= 0.15 && mt.w + ot.w > 0 && R() < 0.8) {
+    return put({ kind: 'division', title: 'Division on the line', text: `You and the ${oi.name} are neck and neck in the ${mt.conf} ${mt.div}. Winner takes control of the division.`,
+      challenge: { kind: 'win', text: 'Win the game' }, winText: `${teamInfo(L, me).name} take control of the ${mt.conf} ${mt.div}.`, loseText: `The ${oi.name} grab the edge in the division.` });
+  }
+}
 
 // ---------------- leaders ----------------
 export function leaders(L, key, pos = null, n = 10) {

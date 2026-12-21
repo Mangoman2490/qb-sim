@@ -107,3 +107,17 @@ table.m-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 img.logo { width: 40px; height: 40px; object-fit: contain; flex: none; filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
 img.logo.lg { width: 70px; height: 70px; }
 img.logo.sm { width: 28px; height: 28px; }
+/* power rankings rows */
+.pr { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 12px; background: rgba(255,255,255,.04); margin-bottom: 5px; }
+.pr .rk { width: 26px; font-size: 18px; font-weight: 900; opacity: .85; text-align: center; }
+.pr .mv { width: 30px; font-size: 11px; font-weight: 900; text-align: center; opacity: .6; }
+.pr .mv.up { color: #2fbf71; opacity: 1; } .pr .mv.dn { color: #e2554a; opacity: 1; }
+.pr.me { outline: 2px solid #ffcf3d; }
+/* tappable names and games */
+.plink { cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,.25); text-underline-offset: 3px; }
+tr.click, div.click { cursor: pointer; }
+tr.click:active td, div.click:active { background: rgba(255,255,255,.08); }
+/* pop-up pages (player page, box score) */
+.m-modal { position: fixed; inset: 0; z-index: 60; background: rgba(5,8,12,.72); display: flex; align-items: center; justify-content: center;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+.m-modal > .m-card { background: #141a23; border-color: rgba(255,255,255,.14); box-shadow: 0 20px 60px rgba(0,0,0,.6); width: min(820px, 100%); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }

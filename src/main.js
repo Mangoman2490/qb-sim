@@ -366,6 +366,17 @@ function moveToward(e, tx, tz, maxSpeed, dt, arrive = 0.25) {
   e.x += e.vx * dt; e.z += e.vz * dt;
   return d;
 }
+// like moveToward, but turns at a limited rate and slows down in sharp cuts, so carriers arc instead of snapping
+function steerToward(e, tx, tz, maxSpeed, dt, turn = 3.2) {
+  const dx = tx - e.x, dz = tz - e.z; if (Math.hypot(dx, dz) < 1e-4) return;
+  const want = Math.atan2(dx, dz); const curSp = Math.hypot(e.vx || 0, e.vz || 0);
+  const cur = curSp > 0.6 ? Math.atan2(e.vx, e.vz) : want;
+  const diff = Math.atan2(Math.sin(want - cur), Math.cos(want - cur));
+  const h = cur + Math.max(-turn * dt, Math.min(turn * dt, diff));
+  const target = maxSpeed * (0.55 + 0.45 * Math.max(0, Math.cos(diff)));
+  const sp = curSp + Math.max(-14 * dt, Math.min(8 * dt, target - curSp));
+  e.vx = Math.sin(h) * sp; e.vz = Math.cos(h) * sp; e.x += e.vx * dt; e.z += e.vz * dt;
+}
 function followRoute(r, dt) {
   let budget = r.speed * dt;
   if (r.jam && S.t < r.jam) budget *= 0.3; // jammed at the line by press coverage
@@ -460,6 +471,12 @@ function resolveCatch() {
   if (f.short || dR > catchR) {
     if (dD < 1.0 && Math.random() < 0.25) return endPlay({ type: 'int', by: nearest });
     sfx.ground(); return endPlay({ type: 'inc', why: f.short ? 'Short of the target' : 'Off target' });
+  }
+  // where the catch happens: the ball's spot, or the receiver if he's further out
+  const cx = Math.abs(L.x) > Math.abs(r.x) ? L.x : r.x, cz = Math.min(L.z, r.z);
+  const overSide = Math.abs(cx) - HALF_W, overEnd = -60 - cz; // end line is 10 yds past the goal at z=-50
+  if (overSide > 0.35 || overEnd > 0.35 || ((overSide > -0.4 || overEnd > -0.4) && Math.random() < 0.45)) { // toe-tap or not
+    sfx.ground(); return endPlay({ type: 'inc', why: 'Out of bounds' });
   }
   let contest = dD < 1.5 ? (1.5 - dD) / 1.5 : 0;
   if (dD < dR) contest = Math.min(1, contest + 0.3);
@@ -731,7 +748,8 @@ function openFieldRun(e, C, t, dt, tacklers, brokeP, speed) {
   if (nd && ndd < 5 && ndd > 1.6 && nd.z < e.z + 1) tx += (e.x - nd.x) >= 0 ? 3 : -3; // cut away from the closest defender
   tx = Math.max(-HALF_W + 1, Math.min(HALF_W - 1, tx));
   const run = Math.max(0, C.catchZ - e.z); // runners tire the farther they carry it; defenders don't
-  moveToward(e, tx, tz, speed * Math.max(0.72, 1 - Math.max(0, run - 5) * 0.012), dt, 0.05);
+  steerToward(e, tx, tz, speed * Math.max(0.72, 1 - Math.max(0, run - 5) * 0.012), dt, C.kind === 'yac' ? 3.0 : 5.0);
+  e.x = Math.max(-HALF_W - 0.5, Math.min(HALF_W + 0.5, e.x));
   runContact(e, C, t, tacklers, brokeP);
 }
 
@@ -1205,6 +1223,7 @@ for (const k of ['RB', 'X', 'H', 'Y', 'Z']) {
   b.addEventListener('pointerup', (ev) => release(ev, false));
   b.addEventListener('pointercancel', (ev) => release(ev, true));
 }
+const gearEl = document.getElementById('gear');
 function updateButtons() {
   const W = window.innerWidth, H = window.innerHeight;
   const edgeCount = { left: 0, right: 0 };
@@ -1218,7 +1237,8 @@ function updateButtons() {
     if (k === 'RB' && r.state === 'mesh' && S.phase === 'live') { b.classList.add('hidden'); continue; }
     tmpV.set(r.x, 2.75, r.z).applyMatrix4(camera.matrixWorldInverse);
     let x, y, edge = null;
-    const top = H * 0.17, bottom = H * 0.62;
+    const gb = gearEl.getBoundingClientRect(); // never cover the pause button
+    const top = Math.max(H * 0.17, gb.bottom + 34), bottom = H * 0.62;
     if (tmpV.z > -0.2) { edge = tmpV.x < 0 ? 'left' : 'right'; }
     else {
       tmpV.applyMatrix4(camera.projectionMatrix);
@@ -1460,6 +1480,14 @@ function startGame(cfg, onEnd) {
   ['driveOv', 'settingsOv', 'audibleOv', 'oppOv'].forEach((id) => document.getElementById(id).classList.remove('show'));
   setupPlay(); updateScoreboard();
   const ch = cfg.story?.challenge?.text;
+  if (cfg.resume) { // picking a game back up from its halftime save
+    const h = cfg.resume;
+    Object.assign(GM, { my: h.my, opp: h.opp, q: 3, clock: Q, totals: { ...GM.totals, ...h.totals }, firstRecv: h.recv2 === 'me' ? 'opp' : 'me' });
+    updateScoreboard();
+    if (h.recv2 === 'opp') { S.phase = 'driveover'; showPresnapUI(false); return oppPossession(25, `Second half. ${cfg.opp.city} gets the ball first.`); }
+    showBanner('Second half', `${cfg.me.abbr} ${GM.my} - ${GM.opp} ${cfg.opp.abbr}`); S.bannerHold = 2.6;
+    return;
+  }
   if (!cfg.start && GM.firstRecv === 'opp') {
     S.phase = 'driveover'; showPresnapUI(false);
     return oppPossession(25, `${cfg.opp.city} won the toss and took the opening kickoff.`);
@@ -1596,6 +1624,7 @@ function boundary(next) {
     else if (GM.q === 2) {
       GM.q = 3; GM.clock = GM.Q;
       const recv2 = GM.firstRecv === 'me' ? 'opp' : 'me';
+      GM.cfg.onHalftime?.({ my: GM.my, opp: GM.opp, totals: { ...GM.totals }, recv2 }); // the career saves here
       return interCard('Halftime', `${GM.cfg.me.abbr} ${GM.my}, ${GM.cfg.opp.abbr} ${GM.opp}. ${recv2 === 'me' ? 'You get the ball to start the second half.' : GM.cfg.opp.city + ' gets the ball to start the second half.'}`, 'Second half', () => possession(recv2, 25));
     } else if (GM.my !== GM.opp || (GM.q >= 5 && !GM.cfg.playoff)) return finalCard();
     else {
