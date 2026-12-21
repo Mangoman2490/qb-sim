@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 super bowl'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 team tab'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -194,7 +194,7 @@ SCREENS.contract = ({ team, pick, draft, kind }) => {
 };
 
 // ---------------- season hub ----------------
-const NAV = [['week', 'This week'], ['schedule', 'Schedule'], ['standings', 'Standings'], ['leaders', 'Leaders'], ['mvp', 'MVP race'], ['news', 'News'], ['qb', 'My QB'], ['history', 'History'], ['hubsettings', 'Settings']];
+const NAV = [['week', 'This week'], ['team', 'Team'], ['schedule', 'Schedule'], ['standings', 'Standings'], ['leaders', 'Leaders'], ['mvp', 'MVP race'], ['news', 'News'], ['qb', 'My QB'], ['history', 'History'], ['hubsettings', 'Settings']];
 let hubTab = 'week';
 SCREENS.hub = (arg = {}) => {
   if (arg.tab) hubTab = arg.tab;
@@ -300,6 +300,33 @@ TABS.standings = (box) => {
       ${L.playoffs.results.length ? `<div class="m-small" style="margin-top:8px">${L.playoffs.results.map((g) => `<div>${g.round}: <b>${esc(LG.teamInfo(L, g.winner).abbr)}</b> over ${esc(LG.teamInfo(L, g.winner === g.home ? g.away : g.home).abbr)} ${Math.max(g.result.hs, g.result.as)}-${Math.min(g.result.hs, g.result.as)}</div>`).join('')}</div>` : ''}</div>`;
   }
   box.innerHTML = bracket + `<div class="m-grid" style="grid-template-columns:1fr 1fr">${Object.keys(st).map(div).join('')}</div>`;
+};
+// Team tab: any team's record, ratings and roster with season stats (defaults to yours)
+let teamView = null;
+TABS.team = (box) => {
+  const id = teamView && L.teams.some((t) => t.id === teamView) ? teamView : L.user.teamId;
+  const t = L.teams.find((x) => x.id === id); const ti = LG.teamInfo(L, id);
+  const ORDER = ['QB', 'RB', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S'];
+  const roster = Object.values(L.players).filter((p) => p.team === id && !p.retired)
+    .sort((a, b) => ORDER.indexOf(a.pos) - ORDER.indexOf(b.pos) || b.rating - a.rating);
+  const off = roster.filter((p) => ['QB', 'RB', 'WR', 'TE'].includes(p.pos)), def = roster.filter((p) => !off.includes(p));
+  const statLine = (p) => { const s = p.season; if (!s.gp) return '<span class="m-muted">—</span>';
+    return p.pos === 'QB' ? `${s.cmp}/${s.att} · ${s.pyd} yds · ${s.ptd} TD · ${s.int} INT${s.ryd ? ` · ${s.ryd} rush` : ''}`
+      : p.pos === 'RB' ? `${s.car} car · ${s.ryd} yds · ${s.rtd} TD${s.rec ? ` · ${s.rec} rec ${s.yds} yds` : ''}`
+      : ['WR', 'TE'].includes(p.pos) ? `${s.rec} rec · ${s.yds} yds · ${s.rectd} TD`
+      : `${s.tkl} tkl · ${s.sacks} sacks · ${s.dint} INT`; };
+  const table = (title, list) => `<div class="m-card"><h3 class="m-h3">${title}</h3><table class="m-tbl">
+    <tr><th>Pos</th><th>Player</th><th class="num">Age</th><th class="num">OVR</th><th class="num">GP</th><th>Season</th></tr>
+    ${list.map((p) => `<tr class="${p.isUser ? 'me' : ''}"><td><b>${p.pos}</b></td><td><b>${esc(LG.fullName(p))}</b>${p.isUser ? ' <span class="m-tag gold">YOU</span>' : ''}${p.inj > 0 ? ` <span class="m-tag red">INJ ${p.inj}w</span>` : ''}${p.rookie ? ' <span class="m-muted m-small">R</span>' : ''}</td>
+      <td class="num">${p.age}</td><td class="num"><b class="${rateCls(p.rating)}">${p.rating}</b></td><td class="num">${p.season.gp}</td><td class="m-small">${statLine(p)}</td></tr>`).join('')}</table></div>`;
+  const opts = L.teams.map((x) => ({ id: x.id, label: LG.teamLabel(L, x.id) })).sort((a, b) => a.label.localeCompare(b.label));
+  box.innerHTML = `<div class="m-card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      ${badge(id)}<div style="min-width:0"><div style="font-size:18px;font-weight:900">${esc(ti.city)} ${esc(ti.name)}${id === L.user.teamId ? ' <span class="m-tag gold">YOUR TEAM</span>' : ''}</div>
+        <div class="m-small m-muted">${rec(t)} · ${ti.conf} ${ti.div} · PF ${t.pf} · PA ${t.pa}</div>${ratings(t)}</div>
+      <select class="m-input" id="teamPick" style="margin-left:auto;width:auto;min-width:190px">
+        ${opts.map((o) => `<option value="${o.id}" ${o.id === id ? 'selected' : ''}>${esc(o.label)}${o.id === L.user.teamId ? ' (you)' : ''}</option>`).join('')}</select></div>
+    ${table('Offense', off)}${table('Defense', def)}`;
+  box.querySelector('#teamPick').onchange = (e) => { teamView = e.target.value; TABS.team(box); box.scrollTop = 0; };
 };
 let leadTab = 'pass';
 TABS.leaders = (box) => {
