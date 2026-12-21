@@ -273,6 +273,19 @@ export function makePaddedPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES
       aim(UA, FA, lerp3(a[1], b[1], e), w); aim(FA, HA, lerp3(a[2], b[2], e), w);
     };
     player.handPos = (out) => { root.updateMatrixWorld(true); return HA.getWorldPosition(out); };
+    // celebration arms: 'up' (both raised, waving with t), 'pump' (fist pumps), 'one' (right arm pointing up)
+    const UAL = body.getObjectByName('DEF-upper_armL'), FAL = body.getObjectByName('DEF-forearmL'), HAL = body.getObjectByName('DEF-handL');
+    player.celebrate = (kind, t, w = 1) => {
+      if (w <= 0) return;
+      const wv = Math.sin(t * 9) * 0.35;
+      if (kind === 'up' || kind === 'pump') {
+        const pump = kind === 'pump' ? Math.max(0, Math.sin(t * 7)) : 0;
+        aim(UA, FA, new THREE.Vector3(-0.45 - wv * 0.3, 0.9 - pump * 0.5, 0.1), w); aim(FA, HA, new THREE.Vector3(-0.15 + wv, 1, 0.05 + pump * 0.6), w);
+        if (UAL) { aim(UAL, FAL, new THREE.Vector3(0.45 - wv * 0.3, 0.9 - pump * 0.5, 0.1), w); aim(FAL, HAL, new THREE.Vector3(0.15 + wv, 1, 0.05 + pump * 0.6), w); }
+      } else if (kind === 'one') {
+        aim(UA, FA, new THREE.Vector3(-0.2, 1, 0.25), w); aim(FA, HA, new THREE.Vector3(-0.05, 1, 0.2), w);
+      }
+    };
   }
   return player;
 }

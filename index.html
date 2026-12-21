@@ -168,6 +168,9 @@
   #replayOv .cap .p { font-size: 15px; font-weight: 700; opacity: .85; }
   #replayOv .cap .b { font-size: 34px; font-weight: 900; line-height: 1.05; margin: 2px 0 4px; text-shadow: 0 2px 10px rgba(0,0,0,.5); }
   #replayOv .cap .c { font-size: 14px; opacity: .85; } #replayOv .cap .c b { font-size: 16px; }
+  #replayOv .rpscore { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 132px); display: flex; gap: 10px; align-items: baseline;
+    background: rgba(8,12,18,.88); border: 1px solid rgba(255,255,255,.15); border-radius: 12px; padding: 7px 14px; font-weight: 800; font-size: 15px; white-space: nowrap; }
+  #replayOv .rpscore b { font-size: 22px; font-weight: 900; } #replayOv .rpscore .d { opacity: .5; } #replayOv .rpscore small { font-size: 12px; opacity: .7; margin-left: 4px; }
   #replayOv .btns { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
   #replayOv .btns .btn { padding: 14px 18px; font-size: 17px; white-space: nowrap; }
   .replaying #helmetRim, .replaying #facemask, .replaying #vignette, .replaying #pts, .replaying #handBtn, .replaying #awayBtn, .replaying #card, .replaying #actions { display: none !important; }
@@ -235,11 +238,13 @@
     <h2 id="driveTitle">Touchdown!</h2><p id="driveSub"></p>
     <div class="stats" id="driveStats"></div>
     <button class="btn snap" id="nextDrive" style="width:100%">Next drive</button>
+    <button class="btn ghost" id="altDrive" style="width:100%;margin-top:8px;display:none">Box score</button>
   </div></div>
 
   <div class="overlay" id="replayOv">
-    <div class="tag">REPLAY</div>
+    <div class="tag" id="rpTag">REPLAY</div>
     <div class="cap"><div class="p" id="rpPlay"></div><div class="b" id="rpBig"></div><div class="c" id="rpCovRow">Coverage <b id="rpCov"></b></div></div>
+    <div class="rpscore" id="rpScore"></div>
     <div class="btns"><button class="btn ghost" id="rpAgain">Watch again</button><button class="btn snap" id="rpNext">Next play</button></div>
   </div>
 

@@ -1,6 +1,7 @@
 // League engine: teams, players, schedule, game sim, standings, stats, playoffs,
 // MVP race, weekly news, story moments, QB progression, contracts and saves.
 import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, FIRST, LAST, ANALYST, STAR_POS } from './data.js';
+import { REAL_ROSTERS } from './rosters.js';
 
 const R = Math.random;
 const rint = (a, b) => a + Math.floor(R() * (b - a + 1));
@@ -55,7 +56,16 @@ export function newLeague({ qbFirst, qbLast, archetype, college, seasonLen, qLen
     history: { champions: [], mvps: [], roty: [], userSeasons: [], records: {} },
     user: null,
   };
-  for (const t of L.teams) for (const pos of STAR_POS) makePlayer(L, pos, t.id);
+  // real NFL starters (Madden 27 ratings); team offense/defense ratings follow from who's on the roster
+  for (const t of L.teams) {
+    const real = REAL_ROSTERS[t.id];
+    STAR_POS.forEach((pos, i) => { const r = real?.[i]; const p = makePlayer(L, pos, t.id, r ? { age: r[3], rating: r[4] } : {}); if (r) { p.first = r[1]; p.last = r[2]; p.real = true; } });
+    if (real) {
+      const v = (i) => real[i][4];
+      const off = (v(0) * 2 + v(1) + v(2) + v(3) + v(4)) / 6, def = (v(5) + v(6) + v(7) + v(8)) / 4;
+      t.off = clamp(Math.round(off - 2 + gauss() * 2), 66, 97); t.def = clamp(Math.round(def - 2 + gauss() * 2), 66, 97);
+    }
+  }
   const arch = ARCHETYPES.find((a) => a.id === archetype);
   const attrs = Object.fromEntries(QB_ATTRS.map((x) => [x.id, 2]));
   for (const [k, v] of Object.entries(arch.bonus)) attrs[k] += v;
@@ -911,7 +921,19 @@ export function leaders(L, key, pos = null, n = 10) {
 // ---------------- saves ----------------
 export const SLOTS = [1, 2, 3];
 export function saveLeague(L, slot) { L.slot = slot; localStorage.setItem('qbsim_career_' + slot, JSON.stringify(L)); localStorage.setItem('qbsim_last_slot', slot); }
-export function loadLeague(slot) { try { const s = localStorage.getItem('qbsim_career_' + slot); return s ? JSON.parse(s) : null; } catch { return null; } }
+export function loadLeague(slot) { try { const s = localStorage.getItem('qbsim_career_' + slot); const L = s ? JSON.parse(s) : null; if (L) applyRealRosters(L); return L; } catch { return null; } }
+// older careers: once, give each team's players at each spot the real NFL names, ages and ratings (stats stay)
+function applyRealRosters(L) {
+  if (L.realRosters) return; L.realRosters = 1;
+  for (const t of L.teams) {
+    const real = REAL_ROSTERS[t.id]; if (!real) continue;
+    for (const pos of new Set(STAR_POS)) {
+      const slots = real.filter((r) => r[0] === pos);
+      const mine = Object.values(L.players).filter((p) => p.team === t.id && p.pos === pos && !p.retired && !p.isUser && p.id !== L.user.rival).sort((a, b) => b.rating - a.rating);
+      slots.forEach((r, i) => { const p = mine[i]; if (!p) return; p.first = r[1]; p.last = r[2]; p.age = r[3]; p.rating = r[4]; p.pot = Math.max(p.pot || 0, r[4]); p.real = true; });
+    }
+  }
+}
 export function deleteLeague(slot) { localStorage.removeItem('qbsim_career_' + slot); }
 export function slotSummary(slot) {
   const L = loadLeague(slot); if (!L) return null;

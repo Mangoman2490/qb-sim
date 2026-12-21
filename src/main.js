@@ -258,7 +258,8 @@ S.drive = newDriveStats();
 // ---------------- setup a play ----------------
 function setupPlay() {
   const L = losZ();
-  for (const e of REPLAY_ENTS) { e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
+  S.cele = null;
+  for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
   S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
@@ -527,6 +528,11 @@ function endPlay(res) {
     flashHit();
   } else if (res.type === 'delay') { big = 'FLAG'; small = 'Delay of game · 5 yds'; res.yards = -Math.min(5, Math.floor(S.ballOn / 2)); }
   if (res.td) { S.drive.td++; if (res.type === 'catch') S.drive.ptd++; }
+  if (res.td && S.carrier) { // the scorer celebrates, teammates join him, the defense pulls up
+    const e = S.carrier.e; const kinds = ['spike', 'jumps', 'spin', 'crowd'];
+    S.cele = { e, t0: S.t, kind: kinds[(Math.random() * kinds.length) | 0], vx: e.vx, vz: e.vz, ball: null };
+    S.resultTimer = 4.2;
+  }
   if (GM) GM.running = !(res.type === 'inc' || res.oob || res.type === 'delay' || res.td);
   if (S.carrier && (res.type === 'catch' || res.type === 'run')) S.drive.fpts = Math.round(((S.drive.fpts || 0) + fantasyPts()) * 10) / 10;
   if (S.dc && res.type !== 'delay' && !res.td) small += (small ? ' · ' : '') + 'vs ' + S.dc.name;
@@ -775,6 +781,7 @@ function update(dt) {
   }
   if (S.phase === 'intret') simReturn(dt);
   if (S.phase === 'live' || S.phase === 'result') simulate(dt);
+  if (S.phase === 'result' && S.cele) stepCele(dt);
   if (S.phase === 'result') {
     S.resultTimer -= dt;
     if (S.resultTimer <= 0) { hideBanner(); if (!maybeReplay(applyResult)) applyResult(); }
@@ -808,20 +815,44 @@ function replayCaption() {
   else big = `${r.yards}-yard ${r.type === 'run' ? 'run' : 'gain'}`;
   return { play: play.name, big, cov: S.dc ? S.dc.name : '' };
 }
+// score right after the play being replayed (drive points are only added to the game score when the drive ends)
+function scoreAfterPlay() {
+  if (!GM) return null; const r = S.result;
+  return { my: GM.my + (S.session.points - (GM.ptsSeen || 0)) + (r.td ? 7 : 0), opp: GM.opp + (r.type === 'int' && S.ret && S.ret.six ? 7 : 0), q: GM.q, clock: GM.clock };
+}
 function maybeReplay(then) {
   if (!isBigPlay()) return false;
-  const c = replayCaption();
-  S.replay = { i: 0, time: 0, then, prevPhase: S.phase, cam: null, done: false };
+  const h = { rec: S.rec, throwRec: S.throwRec, cap: replayCaption(), score: scoreAfterPlay(), los: losZ() };
+  if (GM) (GM.highlights ||= []).push(h); // kept for the postgame highlight reel
+  startReplay(h, then, 'Next play');
+  return true;
+}
+function startReplay(h, then, nextLabel) {
+  S.rec = h.rec; S.throwRec = h.throwRec;
+  S.replay = { i: 0, time: 0, then, prevPhase: S.phase, cam: null, done: false, los: h.los };
   S.phase = 'replay';
+  const c = h.cap;
   document.getElementById('rpPlay').textContent = c.play;
   document.getElementById('rpBig').textContent = c.big;
   document.getElementById('rpCov').textContent = c.cov;
   document.getElementById('rpCovRow').style.display = c.cov ? '' : 'none';
+  document.getElementById('rpNext').textContent = nextLabel;
+  const sb = document.getElementById('rpScore');
+  if (h.score && GM) {
+    sb.innerHTML = `<span>${GM.cfg.me.abbr} <b>${h.score.my}</b></span><span class="d">–</span><span><b>${h.score.opp}</b> ${GM.cfg.opp.abbr}</span><small>${qName(Math.min(h.score.q, 5))} · ${fmtClock(h.score.clock)}</small>`;
+    sb.style.display = '';
+  } else sb.style.display = 'none';
   document.getElementById('replayOv').classList.add('show');
   document.body.classList.add('replaying');
   qbBody.p.root.visible = true;
   hideBanner(); hideAlert();
-  return true;
+}
+// after the final whistle: every big play of the game, in order, with the score at that moment
+function playHighlights(list, i, done) {
+  if (i >= list.length) { document.getElementById('rpTag').textContent = 'REPLAY'; return done(); }
+  document.getElementById('rpTag').textContent = `HIGHLIGHTS ${i + 1}/${list.length}`;
+  ['driveOv', 'oppOv'].forEach((id) => document.getElementById(id).classList.remove('show'));
+  startReplay(list[i], () => playHighlights(list, i + 1, done), i === list.length - 1 ? 'Done' : 'Next highlight');
 }
 function stepReplay(dt) {
   const R = S.replay, rec = S.rec;
@@ -844,6 +875,48 @@ function stepReplay(dt) {
   else ball.visible = false;
   if (R.i >= rec.length - 1 && !R.done) { R.done = true; R.hold = 1.2; }
 }
+// ---------------- touchdown celebrations ----------------
+function stepCele(dt) {
+  const C = S.cele, e = C.e, ct = S.t - C.t0;
+  // the scorer coasts a few steps deeper into the end zone, then celebrates
+  if (ct < 0.8) { const k = Math.max(0, 1 - ct / 0.8); e.x += C.vx * k * dt; e.z = Math.max(-58.5, e.z + C.vz * k * dt); e.vx = C.vx * k; e.vz = C.vz * k; }
+  else { e.vx = e.vz = 0; }
+  const a = ct - 0.8; e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeT = a;
+  if (a > 0) {
+    if (C.kind === 'jumps') { e.jumpY = a < 2.2 ? Math.max(0, Math.sin(a * 7.5)) * 0.55 : 0; e.celeArm = 'up'; }
+    else if (C.kind === 'spin') { e.celeFace = Math.PI + Math.min(a, 1.1) * 9; e.jumpY = a < 1.1 ? Math.abs(Math.sin(a * 9)) * 0.18 : 0; e.celeArm = a > 0.9 ? 'pump' : 'up'; }
+    else if (C.kind === 'crowd') { e.celeFace = e.x >= 0 ? Math.PI / 2 : -Math.PI / 2; e.jumpY = Math.abs(Math.sin(a * 5)) * 0.12; e.celeArm = 'up'; }
+    else if (C.kind === 'spike') {
+      if (a < 0.75) e.celeSpike = a - 0.45; else { e.celeSpike = undefined; e.celeArm = 'one'; }
+      if (!C.ball && a >= 0.45) { // release: the ball slams into the turf and bounces
+        ball.userData.carry = null; const p = new THREE.Vector3(); if (e.p.handPos) e.p.handPos(p); else p.set(e.x, 2, e.z);
+        C.ball = { x: p.x, y: p.y, z: p.z, vx: (Math.random() - 0.5) * 2, vy: -9, vz: -1.5, spin: 0 };
+      }
+    }
+  }
+  if (C.ball) { // bouncing ball
+    const b = C.ball; b.vy -= 22 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.spin += dt * 12;
+    if (b.y < 0.12) { b.y = 0.12; b.vy = Math.abs(b.vy) * 0.55; b.vx *= 0.7; b.vz *= 0.7; }
+    if (ball.parent === camera) { camera.remove(ball); scene.add(ball); }
+    ball.position.set(b.x, b.y, b.z); ball.rotation.set(b.spin, b.spin * 0.6, 0); ball.visible = true;
+  }
+  // teammates run to him and celebrate together
+  let i = 0;
+  for (const r of Object.values(recv)) {
+    if (r === e || r.fall) continue;
+    const ang = (i++ / 4) * Math.PI * 2 + 0.6; const tx = e.x + Math.cos(ang) * 1.5, tz = e.z + 1.2 + Math.sin(ang) * 1.3;
+    const d = moveToward(r, tx, tz, 7.5, dt, 0.4);
+    r.jumpY = 0; r.celeArm = null; r.celeFace = undefined;
+    if (d < 0.8) { r.vx = r.vz = 0; r.celeFace = Math.atan2(e.x - r.x, e.z - r.z); r.jumpY = Math.max(0, Math.sin(ct * 8 + i * 1.7)) * 0.35; r.celeArm = 'up'; r.celeT = ct + i; }
+  }
+  // the defense pulls up and walks away from the party
+  for (const d of [...defs, ...dl]) {
+    if (d.fall) continue;
+    const dx = d.x - e.x, dz = d.z - e.z, dd = Math.hypot(dx, dz);
+    if (dd < 4.5 && ct > 0.4) moveToward(d, e.x + dx / (dd || 1) * 5, e.z + Math.abs(dz) / (dd || 1) * 5 + 1, 2.4, dt, 0.5);
+    else { d.vx *= 0.9; d.vz *= 0.9; d.x += d.vx * dt; d.z += d.vz * dt; }
+  }
+}
 function endReplay() {
   const R = S.replay; if (!R) return;
   S.replay = null; S.phase = R.prevPhase;
@@ -862,7 +935,7 @@ function simulate(dt) {
   const t = S.t; const L = losZ(); const live = S.phase === 'live';
   // QB drop, then jog after the play once the ball is out and heading downfield (so you can see it)
   const jogTo = S.carrier ? S.carrier.e : (S.ballFlight ? { x: S.ballFlight.to.x, z: S.ballFlight.to.z } : null);
-  if (!S.qbJog && jogTo && (S.carrier ? L - S.carrier.e.z > 6 : t - S.ballFlight.t0 > 0.6)) S.qbJog = true;
+  if (!S.qbJog && jogTo && (S.cele || (S.carrier ? L - S.carrier.e.z > 6 : t - S.ballFlight.t0 > 0.6))) S.qbJog = true; // after a TD, jog over to the celebration
   const sackedNow = S.result && S.result.type === 'sack';
   if (S.qbJog && jogTo && !sackedNow) {
     const q = { x: S.qb.x, z: S.qb.z, vx: 0, vz: 0 }, tz = jogTo.z + 10;
@@ -1095,7 +1168,7 @@ function simulate(dt) {
   }
 
   // ball
-  if (f && !ball.userData.carry) {
+  if (f && !ball.userData.carry && !(S.cele && S.cele.ball)) {
     const s = t - f.t0;
     const k = s / f.T;
     if (k < 1 || S.phase === 'result') {
@@ -1115,7 +1188,8 @@ function simulate(dt) {
     if (e.fall) { // ball goes down with the carrier, tucked at his chest
       const F = e.fall, k = Math.min(1, Math.max(0, (S.now - F.t0 - F.delay) / F.dur)), a = F.sign * F.max * k * k;
       ball.position.set(e.x + Math.sin(F.face) * Math.sin(a) * 1.0, Math.max(0.25, 1.25 * Math.cos(a)), e.z + Math.cos(F.face) * Math.sin(a) * 1.0);
-    } else ball.position.set(e.x + 0.2, 1.25, e.z);
+    } else if (e.celeSpike !== undefined && e.p.handPos) e.p.handPos(ball.position); // in his hand, about to spike it
+    else ball.position.set(e.x + 0.2, 1.25 + (S.cele ? e.jumpY || 0 : 0), e.z);
     ball.rotation.set(0, 0, 0);
   }
 }
@@ -1157,12 +1231,13 @@ function syncMeshes(dt) {
   const all = [...Object.values(recv), ...ol, ...dl, ...defs, ...(qbBody.p.root.visible ? [qbBody] : [])];
   const presnap = S.phase === 'presnap';
   for (const e of all) {
-    e.p.root.position.set(e.x, 0, e.z);
+    e.p.root.position.set(e.x, S.cele && S.phase === 'result' ? (e.jumpY || 0) : 0, e.z);
     const sp = Math.hypot(e.vx, e.vz);
     if (sp > 0.4) e.face = Math.atan2(e.vx, e.vz);
     let face = e.face;
     if (face === undefined || presnap || e.engaged) face = (dl.includes(e) || defs.includes(e)) ? 0 : Math.PI;
     e.p.root.rotation.y = face;
+    if (S.cele && S.phase === 'result' && e.celeFace !== undefined) e.p.root.rotation.y = e.celeFace;
     if (e === qbBody && S.replay) { // the QB backpedals facing downfield and squares up to his target to throw
       const th = S.throwRec, rt = S.replay.throwT ?? 99;
       e.p.root.rotation.y = th && rt > -0.7 && rt < 0.45 ? Math.atan2(th.x - e.x, th.z - e.z) : e.vz < -1 ? face : Math.PI;
@@ -1186,6 +1261,10 @@ function syncMeshes(dt) {
     if (e.p.is3D) e.p.animate(dt, sp, stance, !presnap && e.engaged);
     else animatePlayer(e.p, dt, e.engaged ? Math.max(sp, 2.2) : sp, stance, !presnap && e.engaged);
     if (e === qbBody && S.replay && e.p.throwPose) e.p.throwPose(S.replay.throwT ?? 99);
+    if (S.cele && S.phase === 'result') { // touchdown celebration arms
+      if (e.celeSpike !== undefined && e.p.throwPose) e.p.throwPose(e.celeSpike);
+      else if (e.celeArm && e.p.celebrate) e.p.celebrate(e.celeArm, e.celeT || 0, Math.min(1, (e.celeT || 0) * 4 + 0.3));
+    }
   }
   // camera at the QB's eyes
   let shakeX = 0, shakeY = 0;
@@ -1203,8 +1282,9 @@ function syncMeshes(dt) {
     else if (Math.abs(diff) < 0.6) S.yaw += diff * Math.min(1, dt * 1.1); // light aim assist; you steer
   }
   camera.rotation.set(S.pitch, S.yaw, sacked ? (2.0 - S.resultTimer) * 0.5 : 0);
+  if (window.__celeCam) { const e = S.cele.e; camera.position.set(e.x + 3.2, 2.0, e.z + 3.2); camera.lookAt(e.x, 1.2, e.z); }
   if (S.phase === 'replay') {
-    const L = losZ(); const R = S.replay;
+    const R = S.replay; const L = R.los ?? losZ();
     const fz = ball.visible ? ball.position.z : L, fx = ball.visible ? ball.position.x : 0;
     const want = new THREE.Vector3(fx * 0.4, 19, Math.min(L + 15, fz + 19));
     if (!R.cam) R.cam = want.clone(); else R.cam.lerp(want, Math.min(1, dt * 1.8));
@@ -1653,8 +1733,12 @@ function finalCard() {
   document.getElementById('driveStats').innerHTML = [
     [`${T.cmp}/${T.att}`, 'Game comp/att'], [T.pyd, 'Pass yds'], [T.ptd, 'Pass TD'], [T.int, 'INT'], [`${GM.my}-${GM.opp}`, 'Score'], [qName(Math.min(GM.q, 5)), 'Ended'],
   ].map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
-  document.getElementById('nextDrive').textContent = 'Continue';
-  GM.next = endGame; S.phase = 'driveover'; showPresnapUI(false); updateScoreboard();
+  const hl = GM.highlights || [];
+  // two ways out: watch the big plays again, or go straight to the box score
+  document.getElementById('nextDrive').textContent = hl.length ? `Watch highlights (${hl.length})` : 'Box score';
+  const alt = document.getElementById('altDrive'); alt.style.display = hl.length ? '' : 'none'; alt.textContent = 'Skip to box score';
+  alt.onclick = () => { alt.style.display = 'none'; endGame(); };
+  GM.next = hl.length ? () => { alt.style.display = 'none'; playHighlights(hl, 0, endGame); } : endGame; S.phase = 'driveover'; showPresnapUI(false); updateScoreboard();
   document.getElementById('driveOv').classList.add('show');
   if (won) sfx.cheer(1.2); else sfx.groan();
 }
@@ -1705,7 +1789,7 @@ document.getElementById('simRestBtn').onclick = () => { if (GM) simRestOfGame();
 // ---------------- loop ----------------
 const timer = new THREE.Timer(); timer.connect(document);
 setupPlay();
-const devMode = /[?&](test|freeze|presnap|rpthrow)/.test(location.search);
+const devMode = /[?&](test|freeze|presnap|rpthrow|cele)/.test(location.search);
 if (devMode) { document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu'); }
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -1821,4 +1905,17 @@ if (rpAt !== null && !(preAt > 0)) try {
   for (let k = 0; k < 40; k++) { S.replay.time = Math.max(0, tt - (39 - k) / 60); S.replay.i = 0; stepReplay(0); syncMeshes(1 / 60); }
   S.paused = true;
 } catch (err) { document.title = 'ERR ' + err.message + ' ' + (err.stack || '').split('\n')[1]; }
+const celeQ = new URLSearchParams(location.search).get('cele');
+if (celeQ) {
+  for (let tries = 0; tries < 40 && !(S.result && S.result.td); tries++) {
+    S.ballOn = 95; S.down = 1; S.toGo = 5; S.keepPlay = true; S.playIdx = tries % 8; setupPlay(); snap();
+    const who = ['X', 'Z', 'H', 'Y', 'RB'][tries % 5];
+    for (let i = 0; i < 900 && !S.result; i++) { if (i === 50 && !S.handedOff) { if (PLAYS[S.playIdx].type === 'run') handoff(); else requestThrow(who, false); } update(1 / 60); syncMeshes(1 / 60); }
+  }
+  if (S.cele) { S.cele.kind = celeQ; const hold = parseFloat(new URLSearchParams(location.search).get('celeT') || '2'); for (let i = 0; i < hold * 60; i++) { update(1 / 60); syncMeshes(1 / 60); } }
+  S.yaw = Math.atan2(-(S.cele ? S.cele.e.x - S.qb.x : 0), -((S.cele ? S.cele.e.z : -50) - S.qb.z)); S.pitch = -0.05;
+  window.__celeCam = new URLSearchParams(location.search).has('celecam') && S.cele; // debug only: look at the scorer up close
+  document.title = 'CELE ' + (S.result && S.result.type) + ' td=' + !!(S.result && S.result.td);
+  syncMeshes(0); S.paused = true;
+}
 window.QBSIM = { S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };

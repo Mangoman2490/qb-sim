@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 hot takes'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 celebrations'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -340,8 +340,7 @@ function openPlayer(pid) {
 // games are addressed as "r:<week>:<i>" (regular season) or "p:<i>" (playoff results)
 const boxKey = (g) => { if (g.round) return 'p:' + L.playoffs.results.indexOf(g); for (let w = 0; w < L.schedule.length; w++) { const i = L.schedule[w].indexOf(g); if (i >= 0) return `r:${w}:${i}`; } return ''; };
 const gameByKey = (k) => { const [t, a, b] = k.split(':'); return t === 'p' ? L.playoffs?.results[+a] : L.schedule[+a]?.[+b]; };
-function openBox(k) {
-  const g = gameByKey(k); if (!g?.result) return;
+function boxSides(g) {
   const side = (tid) => {
     const rows = Object.entries(g.box || {}).filter(([, s]) => s.t === tid).map(([pid, s]) => ({ p: L.players[pid], s })).filter((x) => x.p);
     const grp = (pos) => rows.filter((x) => pos.includes(x.p.pos));
@@ -349,10 +348,14 @@ function openBox(k) {
     return `<div><div class="m-row" style="gap:8px;margin-bottom:4px">${badge(tid, 'sm')}<b>${esc(LG.teamLabel(L, tid))}</b></div><table class="m-tbl"><tr><th>Player</th><th>Line</th><th class="num">FPTS</th></tr>
       ${sec('Passing', grp(['QB']), true)}${sec('Rushing & receiving', grp(['RB', 'WR', 'TE']), true)}${sec('Defense', grp(['EDGE', 'LB', 'CB', 'S']))}</table></div>`;
   };
+  return g.box ? `<div class="m-grid" style="grid-template-columns:1fr 1fr;gap:14px;align-items:start">${side(g.away)}${side(g.home)}</div>` : '<p class="m-muted">No box score for this game.</p>';
+}
+function openBox(k) {
+  const g = gameByKey(k); if (!g?.result) return;
   modal(`<div class="m-row" style="gap:12px;align-items:center;margin-bottom:10px"><h3 class="m-h3" style="margin:0">${g.round ? esc(g.round) : 'Week ' + (+k.split(':')[1] + 1)} · Final</h3>
       <div style="font-size:20px;font-weight:900">${esc(LG.teamInfo(L, g.away).abbr)} ${g.result.as} <span class="m-muted">@</span> ${esc(LG.teamInfo(L, g.home).abbr)} ${g.result.hs}</div>
       <button class="m-btn" data-close style="margin-left:auto">Close</button></div>
-    ${g.box ? `<div class="m-grid" style="grid-template-columns:1fr 1fr;gap:14px;align-items:start">${side(g.away)}${side(g.home)}</div>` : '<p class="m-muted">No box score for this game (played before box scores were added).</p>'}
+    ${boxSides(g)}
     <p class="m-small m-muted" style="margin-bottom:0">FPTS = fantasy points, ESPN PPR scoring.</p>`);
 }
 // player names and games open their pages from anywhere in the menus
@@ -489,14 +492,15 @@ function playUserGame() {
   const h = halftimeSave(); if (h) { pg.resume = h; pg.start = null; }
   pg.onHalftime = (x) => { L.halftime = { ...x, key: weekKey() }; save(); };
   window.QBGame.start(pg, (res) => {
+    const g = LG.userGameThisWeek(L);
     const out = LG.finishUserGame(L, res);
     LG.simRestOfWeek(L); save();
-    go('postgame', { res, out, pg });
+    go('postgame', { res, out, pg, g });
   });
 }
-SCREENS.postgame = ({ res, out, pg }) => {
+SCREENS.postgame = ({ res, out, pg, g }) => {
   const l = res.line; const won = res.myScore > res.oppScore;
-  const s = screen(`<div class="m-grow" style="display:flex;gap:20px;align-items:center;justify-content:center">
+  const s = screen(`<div class="m-grow m-scroll" style="padding:4px"><div style="display:flex;gap:20px;align-items:stretch;justify-content:center;flex-wrap:wrap">
     <div class="m-card pop" style="width:320px;text-align:center">
       <h3 class="m-h3">${esc(pg.label)} · Final</h3>
       <div class="m-row" style="justify-content:center;gap:16px;margin:8px 0">${badge(pg.me.id, 'lg')}<div style="font-size:34px;font-weight:900">${res.myScore}<span class="m-muted"> - </span>${res.oppScore}</div>${badge(pg.opp.id, 'lg')}</div>
@@ -508,7 +512,9 @@ SCREENS.postgame = ({ res, out, pg }) => {
       ${out.levels ? `<div class="m-tag gold" style="margin:6px 0">Level up! ${out.levels} new point${out.levels > 1 ? 's' : ''}</div>` : ''}
       ${out.story ? `<div class="m-small" style="margin-top:8px"><b>${esc(out.story.title)}:</b> ${esc(out.story.challenge.text)} — ${out.storyOk ? '<span style="color:#2fbf71;font-weight:800">Done! +40 XP</span>' : '<span style="color:#e2554a;font-weight:800">Missed</span>'}</div>` : ''}
       <button class="m-btn gold center" style="width:100%;margin-top:12px" id="cont">${out.levels ? 'Spend points' : 'Continue'}</button>
-    </div></div>`);
+    </div></div>
+    ${g && g.box ? `<div class="m-card pop" style="margin-top:12px;animation-delay:.25s"><h3 class="m-h3">Box score</h3>${boxSides(g)}<p class="m-small m-muted" style="margin-bottom:0">FPTS = fantasy points (ESPN PPR). Tap a name for the player page.</p></div>` : ''}
+    </div>`);
   s.querySelector('#cont').onclick = () => go('hub', { tab: out.levels ? 'qb' : 'week' });
 };
 
