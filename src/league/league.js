@@ -16,9 +16,11 @@ export function teamEdits() { try { return JSON.parse(localStorage.getItem('qbsi
 export function saveTeamEdit(id, edit) { const e = teamEdits(); e[id] = { ...(e[id] || {}), ...edit }; localStorage.setItem('qbsim_team_edits', JSON.stringify(e)); }
 export function resetTeamEdit(id) { const e = teamEdits(); delete e[id]; localStorage.setItem('qbsim_team_edits', JSON.stringify(e)); }
 export function teamInfo(L, id) {
-  const base = L ? L.teams.find((t) => t.id === id) : TEAMS.find((t) => t.id === id);
+  const ref = TEAMS.find((t) => t.id === id) || {};
+  const base = L ? L.teams.find((t) => t.id === id) : ref;
   const e = teamEdits()[id] || {};
-  return { ...base, ...e, abbr: e.abbr || id };
+  // names always come from TEAMS, so older saves pick up renames too
+  return { ...base, city: ref.city || base?.city, name: ref.name || base?.name, ...e, abbr: e.abbr || ref.abbr || id };
 }
 export const teamLabel = (L, id) => { const t = teamInfo(L, id); return `${t.city} ${t.name}`; };
 export const pname = (p) => p ? `${p.first[0]}. ${p.last}` : '—';

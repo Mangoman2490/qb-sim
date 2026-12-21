@@ -222,7 +222,7 @@ function backdropCanvas(kind) {
   return c;
 }
 
-export function buildWorld(scene, renderer, home = { id: 'CAR', city: 'Carolina', name: 'Thunder', abbr: 'CAR', c1: '#0085CA', c2: '#101820' }) {
+export function buildWorld(scene, renderer, home = { id: 'CAR', city: 'Carolina', name: 'Panthers', abbr: 'CAR', c1: '#0085CA', c2: '#101820' }) {
   const sc = document.createElement('canvas'); sc.width = 2; sc.height = 256;
   const sg = sc.getContext('2d'); const grad = sg.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0, '#3f7fc4'); grad.addColorStop(0.55, '#8cc0ea'); grad.addColorStop(1, '#dcefff');
