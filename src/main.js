@@ -259,7 +259,7 @@ S.drive = newDriveStats();
 function setupPlay() {
   const L = losZ();
   for (const e of REPLAY_ENTS) { e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
-  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.qbJog = false; S.flea = null; S.boot = 0;
+  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.qbJog = false; S.flea = null; S.boot = 0;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
   S.yaw = 0;
@@ -352,7 +352,7 @@ function snap() {
     const src = blitzers[0] ? blitzers[0].blitz.gx : S.rusher.bx;
     S.alert = { side: src < 0 ? 'left' : 'right', at: 0.15 };
   }
-  S.drive.plays++; S.rec = []; S.recT = 0;
+  S.drive.plays++; S.rec = []; S.recT = 0; S.throwRec = null;
   showPresnapUI(false);
   void L;
 }
@@ -430,6 +430,7 @@ function launchBall() {
     const T = Math.hypot(to.x - from.x, to.z - from.z) / (13 + QB.arm * 0.5);
     camera.remove(ball); scene.add(ball); ball.position.copy(from);
     S.ballFlight = { from, to, T, t0: S.t, vy: (to.y - from.y + 0.5 * G * T * T) / T, target: null, lob: true, away: true };
+    S.throwRec = { t: S.recT || 0, x: to.x, z: to.z };
     S.drive.att++; sfx.throw();
     return;
   }
@@ -450,6 +451,7 @@ function launchBall() {
   const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : 1); // on the run
   const gx = gauss() * sigma, gz = gauss() * sigma;
   const to = new THREE.Vector3(from.x + dx + gx, 1.4, from.z + dz + gz);
+  S.throwRec = { t: S.recT || 0, x: to.x, z: to.z };
   if (short) to.y = 0.1;
   const vy = (to.y - from.y + 0.5 * G * T * T) / T;
   camera.remove(ball); scene.add(ball); ball.position.copy(from);
@@ -763,6 +765,7 @@ function update(dt) {
       if (d.creepTo && S.playClock < 15) moveToward(d, d.creepTo.x, d.creepTo.z, 1.8, dt, 0.6);
       else { d.vx = d.vz = 0; }
     }
+    stepMotion(dt);
     if (S.playClock <= 0) { closeAudible(); endPlay({ type: 'delay' }); }
   }
   // game clock: runs during plays, and between plays after a play that stays in bounds
@@ -782,7 +785,7 @@ function update(dt) {
 }
 
 // ---------------- replays: record every frame of the play, show big plays from above ----------------
-const _bp = new THREE.Vector3();
+const _bp = new THREE.Vector3(), _hp = new THREE.Vector3();
 function recordFrame() {
   if (S.rec.length > 60 * 16) return;
   const f = new Float32Array(REPLAY_ENTS.length * 5 + 4); f.t = S.recT; // real time of this frame
@@ -832,7 +835,12 @@ function stepReplay(dt) {
     e.vx = (f[j * 5] - fp0[j * 5]) / span; e.vz = (f[j * 5 + 1] - fp0[j * 5 + 1]) / span;
   });
   const n = REPLAY_ENTS.length * 5;
-  if (f[n + 3] > 0.5) { if (ball.parent === camera) { camera.remove(ball); scene.add(ball); } ball.position.set(f[n], f[n + 1], f[n + 2]); ball.visible = true; }
+  const th = S.throwRec, rt = th ? R.time - th.t : 99; R.throwT = rt;
+  if (ball.parent === camera) { camera.remove(ball); scene.add(ball); }
+  if (f[n + 3] > 0.5) {
+    ball.position.set(f[n], f[n + 1], f[n + 2]); ball.visible = true;
+    if (rt >= 0 && rt < 0.14 && qbBody.p.handPos) { qbBody.p.handPos(_hp); ball.position.lerp(_hp, 1 - rt / 0.14); } // leaves from his hand
+  } else if (th && rt > -0.6 && rt < 0 && qbBody.p.handPos) { qbBody.p.handPos(ball.position); ball.visible = true; } // in his hand during the wind-up
   else ball.visible = false;
   if (R.i >= rec.length - 1 && !R.done) { R.done = true; R.hold = 1.2; }
 }
@@ -1155,6 +1163,10 @@ function syncMeshes(dt) {
     let face = e.face;
     if (face === undefined || presnap || e.engaged) face = (dl.includes(e) || defs.includes(e)) ? 0 : Math.PI;
     e.p.root.rotation.y = face;
+    if (e === qbBody && S.replay) { // the QB backpedals facing downfield and squares up to his target to throw
+      const th = S.throwRec, rt = S.replay.throwT ?? 99;
+      e.p.root.rotation.y = th && rt > -0.7 && rt < 0.45 ? Math.atan2(th.x - e.x, th.z - e.z) : e.vz < -1 ? face : Math.PI;
+    }
     let tilt = 0, down = false;
     if (S.phase === 'replay' && e.rpTilt !== undefined) {
       tilt = e.rpTilt; if (Math.abs(tilt) > 0.05) { e.p.root.rotation.y = e.rpFace; down = true; }
@@ -1173,6 +1185,7 @@ function syncMeshes(dt) {
     if (down) { if (e.p.is3D) e.p.animate(dt, 0, 0, !!(e.fall && e.fall.dive)); else animatePlayer(e.p, dt, 0, 0, false); continue; }
     if (e.p.is3D) e.p.animate(dt, sp, stance, !presnap && e.engaged);
     else animatePlayer(e.p, dt, e.engaged ? Math.max(sp, 2.2) : sp, stance, !presnap && e.engaged);
+    if (e === qbBody && S.replay && e.p.throwPose) e.p.throwPose(S.replay.throwT ?? 99);
   }
   // camera at the QB's eyes
   let shakeX = 0, shakeY = 0;
@@ -1197,6 +1210,7 @@ function syncMeshes(dt) {
     if (!R.cam) R.cam = want.clone(); else R.cam.lerp(want, Math.min(1, dt * 1.8));
     camera.position.copy(R.cam);
     camera.lookAt(fx * 0.6, 0, Math.min(L - 5, fz - 7));
+    if (R.close) { camera.position.set(qbBody.x + 2.2, 1.9, qbBody.z + 1.2); camera.lookAt(qbBody.x, 1.5, qbBody.z); } // debug: close-up of the QB
     if (camera.fov !== 62) { camera.fov = 62; camera.updateProjectionMatrix(); }
   }
 }
@@ -1206,7 +1220,7 @@ const rbWrap = document.getElementById('rbtns');
 const rbtn = {};
 for (const k of ['RB', 'X', 'H', 'Y', 'Z']) {
   const b = document.createElement('div');
-  b.className = 'rb' + (k === 'RB' ? ' wide' : ''); b.innerHTML = `<span>${k}</span><div class="ring"></div>`;
+  b.className = 'rb' + (k === 'RB' ? ' wide' : ''); b.innerHTML = `<span>${k}</span><div class="ring"></div><em class="mtag">Tap to motion</em>`;
   rbWrap.appendChild(b); rbtn[k] = b;
   let downAt = 0, pid = null, chargeTimer = null;
   b.addEventListener('pointerdown', (ev) => {
@@ -1218,12 +1232,39 @@ for (const k of ['RB', 'X', 'H', 'Y', 'Z']) {
     if (pid !== ev.pointerId) return; pid = null; clearTimeout(chargeTimer); b.classList.remove('charging');
     if (cancel) return;
     const held = performance.now() - downAt;
+    if (S.phase === 'presnap') { if (canMotion(k)) startMotion(k); return; }
     requestThrow(k, held >= 220);
   };
   b.addEventListener('pointerup', (ev) => release(ev, false));
   b.addEventListener('pointercancel', (ev) => release(ev, true));
 }
 const gearEl = document.getElementById('gear');
+// ---------------- pre-snap motion (Knowledge 6+): an outside receiver jogs in toward the QB and back ----------------
+// In man coverage his defender runs with him; in zone nobody follows. At Knowledge 8+ the QB calls out what he saw.
+const MOTION_KNOWLEDGE = 6;
+function canMotion(k) {
+  if (S.phase !== 'presnap' || S.motion || QB.knowledge < MOTION_KNOWLEDGE || (k !== 'X' && k !== 'Z')) return false;
+  const rt = PLAYS[S.playIdx].routes[k]; return !!rt && rt !== 'block';
+}
+function startMotion(k) {
+  const r = recv[k]; const i = defs.findIndex((d) => d.cover === k); const d = defs[i];
+  S.motion = { k, r, d, homeX: r.x, tx: Math.sign(r.x || 1) * 4.5, stage: 'in', hold: 0, man: !!(S.dc.man && S.dc.man.includes(i)), dx: d ? d.x - r.x : 0, dHome: d ? d.x : 0, told: false };
+  sfx.click?.();
+}
+function stepMotion(dt) {
+  const M = S.motion; if (!M || M.stage === 'done') return;
+  const r = M.r;
+  if (M.stage === 'in') { if (moveToward(r, M.tx, r.z, 7.2, dt, 0.25) < 0.25) { M.stage = 'hold'; M.hold = 0.35; } }
+  else if (M.stage === 'hold') { r.vx = r.vz = 0; if ((M.hold -= dt) <= 0) M.stage = 'out'; }
+  else if (M.stage === 'out') { if (moveToward(r, M.homeX, r.z, 7.2, dt, 0.25) < 0.2) { r.x = M.homeX; r.vx = r.vz = 0; M.stage = 'done'; } }
+  const d = M.d; if (!d) return;
+  if (M.man) moveToward(d, r.x + M.dx * (Math.abs(r.x) < 8 ? 0.4 : 1), d.z, 7.4, dt, 0.3); // trails him across the formation
+  else moveToward(d, M.dHome + Math.sign(M.tx) * (M.stage === 'out' || M.stage === 'done' ? 0 : -1.2), d.z, 2.2, dt, 0.4); // zone: just a small bump
+  if (!M.told && M.stage === 'hold' && QB.knowledge >= 8) {
+    M.told = true;
+    showBanner(M.man ? 'Man coverage' : 'Zone coverage', M.man ? 'His defender ran with him' : 'Nobody followed the motion'); S.bannerHold = 1.6;
+  }
+}
 function updateButtons() {
   const W = window.innerWidth, H = window.innerHeight;
   const edgeCount = { left: 0, right: 0 };
@@ -1233,7 +1274,8 @@ function updateButtons() {
     const r = recv[k];
     if (hide || (S.carrier && S.carrier.e !== r && S.phase !== 'presnap') || r.state === 'carry') { b.classList.add('hidden'); continue; }
     b.classList.remove('hidden');
-    b.classList.toggle('dim', S.phase === 'presnap' || !!S.ballFlight || !!S.throwQ || !!(S.flea && S.flea.stage !== 'back'));
+    b.classList.toggle('canmotion', canMotion(k));
+    b.classList.toggle('dim', (S.phase === 'presnap' && !canMotion(k)) || !!S.ballFlight || !!S.throwQ || !!(S.flea && S.flea.stage !== 'back'));
     if (k === 'RB' && r.state === 'mesh' && S.phase === 'live') { b.classList.add('hidden'); continue; }
     tmpV.set(r.x, 2.75, r.z).applyMatrix4(camera.matrixWorldInverse);
     let x, y, edge = null;
@@ -1662,7 +1704,7 @@ document.getElementById('simRestBtn').onclick = () => { if (GM) simRestOfGame();
 // ---------------- loop ----------------
 const timer = new THREE.Timer(); timer.connect(document);
 setupPlay();
-const devMode = /[?&](test|freeze|presnap)/.test(location.search);
+const devMode = /[?&](test|freeze|presnap|rpthrow)/.test(location.search);
 if (devMode) { document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu'); }
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -1758,7 +1800,9 @@ if (freezeAt > 0) {
 const preAt = parseFloat(new URLSearchParams(location.search).get('presnap'));
 if (preAt > 0) {
   S.yaw = parseFloat(new URLSearchParams(location.search).get('yaw') || '0');
-  for (let i = 0; i < preAt * 60; i++) { syncMeshes(1 / 60); }
+  const mo = new URLSearchParams(location.search).get('motion'); // ?motion=X&cov=c1: test pre-snap motion
+  if (mo) { const cv = new URLSearchParams(location.search).get('cov'); QB.knowledge = 8; if (cv && DEF_CALLS[cv]) { S.dc = { ...DEF_CALLS[cv], key: cv }; } startMotion(mo); }
+  for (let i = 0; i < preAt * 60; i++) { if (mo) update(1 / 60); syncMeshes(1 / 60); }
   updateArms(1);
   S.paused = true;
   const hp = new URLSearchParams(location.search).get('home'); // ?home=PIT: view that team's stadium
@@ -1766,4 +1810,14 @@ if (preAt > 0) {
 }
 
 // test/debug hooks
+// ?rpthrow=<sec>: debug close-up of the replay QB at <sec> relative to the release (e.g. -0.2 wind-up, 0 release)
+const rpAt = new URLSearchParams(location.search).get('rpthrow');
+if (rpAt !== null && !(preAt > 0)) try {
+  S.keepPlay = true; S.playIdx = 2; setupPlay(); snap();
+  for (let i = 0; i < 600 && !S.result; i++) { if (i === 72) requestThrow('X', false); update(1 / 60); syncMeshes(1 / 60); }
+  S.replay = { i: 0, time: 0, then() {}, prevPhase: S.phase, done: false, close: true }; S.phase = 'replay'; qbBody.p.root.visible = true;
+  const tt = (S.throwRec ? S.throwRec.t : 0) + parseFloat(rpAt);
+  for (let k = 0; k < 40; k++) { S.replay.time = Math.max(0, tt - (39 - k) / 60); S.replay.i = 0; stepReplay(0); syncMeshes(1 / 60); }
+  S.paused = true;
+} catch (err) { document.title = 'ERR ' + err.message + ' ' + (err.stack || '').split('\n')[1]; }
 window.QBSIM = { S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };

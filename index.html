@@ -56,6 +56,10 @@
     font-weight: 900; font-size: 17px; display: flex; align-items: center; justify-content: center;
     touch-action: none; will-change: transform; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
   .rb.wide { width: 62px; border-radius: 26px; margin-left: -31px; }
+  .rb .mtag { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; white-space: nowrap;
+    font: 800 11px -apple-system, system-ui, sans-serif; font-style: normal; color: #fff; background: rgba(13,17,23,.75); padding: 3px 7px; border-radius: 8px; }
+  .rb.canmotion .mtag { display: block; }
+  .rb.edge.canmotion .mtag { left: auto; right: auto; transform: none; }
   .rb.edge::after { content: ''; position: absolute; top: 50%; width: 0; height: 0; margin-top: -7px;
     border: 7px solid transparent; }
   .rb.edge.left::after { left: -15px; border-right-color: rgba(255,255,255,.9); }

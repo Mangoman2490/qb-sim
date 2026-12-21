@@ -244,6 +244,36 @@ export function makePaddedPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES
   }
   recolor({ jersey, pants, helmet, stripe, numColor, socks: jersey });
   const player = { root, animate: makeAnimator(body), recolor, is3D: true };
+  // procedural throwing arm (right arm), applied on top of the animation clips
+  const UA = body.getObjectByName('DEF-upper_armR'), FA = body.getObjectByName('DEF-forearmR'), HA = body.getObjectByName('DEF-handR');
+  if (UA && FA && HA) {
+    const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), qa = new THREE.Quaternion(), qw = new THREE.Quaternion(), qp = new THREE.Quaternion(), qr = new THREE.Quaternion(), q0 = new THREE.Quaternion();
+    // aim a bone so its tail points along a direction given in the player's own frame (x left, y up, z forward); blend by w
+    const aim = (bone, tail, dir, w) => {
+      root.updateMatrixWorld(true);
+      bone.getWorldPosition(v1); tail.getWorldPosition(v2); const cur = v2.sub(v1).normalize();
+      root.getWorldQuaternion(qr); const want = dir.clone().normalize().applyQuaternion(qr);
+      qa.setFromUnitVectors(cur, want); bone.getWorldQuaternion(qw); bone.parent.getWorldQuaternion(qp);
+      q0.copy(bone.quaternion); bone.quaternion.copy(qp.invert().multiply(qa.multiply(qw))); bone.quaternion.copy(q0.slerp(bone.quaternion, w));
+    };
+    // key poses around the release (t = 0): cocked behind the ear, release up and forward, follow through across the body
+    const K = [
+      [-0.45, [-0.75, -0.35, -0.1], [-0.2, 0.2, 0.6]],     // carrying the ball at the chest
+      [-0.22, [-0.8, 0.25, -0.45], [0.05, 0.9, -0.35]],    // wind up: elbow up and back, ball behind the head
+      [0.0, [-0.45, 0.6, 0.55], [-0.05, 0.55, 0.85]],      // release
+      [0.22, [0.25, -0.35, 0.85], [0.7, -0.55, 0.3]],      // follow through across the body
+    ];
+    const lerp3 = (a, b, k) => new THREE.Vector3(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k);
+    player.throwPose = (t) => { // t = seconds relative to the release; outside [-0.6, 0.6] does nothing
+      if (t < -0.6 || t > 0.6) return;
+      const w = t < -0.45 ? (t + 0.6) / 0.15 : t > 0.3 ? 1 - (t - 0.3) / 0.3 : 1;
+      let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+      const a = K[i], b = K[i + 1]; const k = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])));
+      const e = k * k * (3 - 2 * k);
+      aim(UA, FA, lerp3(a[1], b[1], e), w); aim(FA, HA, lerp3(a[2], b[2], e), w);
+    };
+    player.handPos = (out) => { root.updateMatrixWorld(true); return HA.getWorldPosition(out); };
+  }
   return player;
 }
 

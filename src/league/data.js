@@ -72,7 +72,7 @@ export const QB_ATTRS = [
   { id: 'release', name: 'Release', desc: 'Time from tap to the ball leaving your hand.' },
   { id: 'vision', name: 'Vision', desc: 'Widens your field of view.' },
   { id: 'mobility', name: 'Mobility', desc: 'Scramble speed and jukes.' },
-  { id: 'knowledge', name: 'Knowledge', desc: 'More audibles; at max, a sack-side alert.' },
+  { id: 'knowledge', name: 'Knowledge', desc: 'More audibles; at 6, pre-snap motion; at 8, sack alerts and motion reads.' },
   { id: 'stamina', name: 'Stamina', desc: 'How long your release stays sharp in a game.' },
 ];
 export const ATTR_MAX = 10;
