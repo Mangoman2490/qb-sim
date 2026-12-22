@@ -124,6 +124,10 @@
   #awayBtn { position: absolute; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 24px); padding: 12px 16px; font-size: 15px;
     display: none; touch-action: none; background: rgba(20,24,30,.78); border: 1px solid rgba(255,255,255,.25); }
   #awayBtn.show { display: block; }
+  #runBtn { position: absolute; left: 14px; bottom: calc(env(safe-area-inset-bottom) + 24px); padding: 14px 22px; font-size: 18px;
+    display: none; touch-action: none; background: #2f9e55; color: #fff; border: 1px solid rgba(255,255,255,.35); animation: runPop .18s ease-out; }
+  #runBtn.show { display: block; }
+  @keyframes runPop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
   #pts { position: absolute; left: 50%; top: calc(env(safe-area-inset-top) + 62px); transform: translateX(-50%);
     pointer-events: none !important; opacity: 0; transition: opacity .15s; }
   #pts.show { opacity: 1; }
@@ -180,7 +184,7 @@
   #replayOv .btns { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
   #replayOv .btns .btn { padding: 14px 18px; font-size: 17px; white-space: nowrap; }
   .tod { font-style: normal; font-size: 7px; letter-spacing: 1px; opacity: .85; vertical-align: middle; margin: 0 3px; color: #ffcf3d; }
-  .replaying #helmetRim, .replaying #facemask, .replaying #vignette, .replaying #pts, .replaying #handBtn, .replaying #awayBtn, .replaying #card, .replaying #actions { display: none !important; }
+  .replaying #helmetRim, .replaying #facemask, .replaying #vignette, .replaying #pts, .replaying #handBtn, .replaying #awayBtn, .replaying #runBtn, .replaying #card, .replaying #actions { display: none !important; }
   .mode-menu #c, .mode-menu #hud, .mode-menu #vignette, .mode-menu #hit, .mode-menu #helmetRim, .mode-menu #facemask { display: none !important; }
   .mode-game #menu, .mode-game #rotateMenu { display: none !important; }
   #rotateMenu { position: fixed; inset: 0; background: #0d1117; display: none; align-items: center; justify-content: center; text-align: center;
@@ -230,6 +234,7 @@
     <button class="btn snap" id="snapBtn">Snap</button>
   </div>
   <button class="btn snap" id="handBtn">HAND OFF</button>
+  <button class="btn" id="runBtn">RUN</button>
   <button class="btn ghost" id="awayBtn">Throw away</button>
   <div id="pts"><div class="pill"><b>+0.0</b><small>PTS</small></div></div>
   <div id="sackAlert"></div>

@@ -264,7 +264,7 @@ function setupPlay() {
   const L = losZ();
   S.cele = null;
   for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
-  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0;
+  S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0; S.scramble = null;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
   S.yaw = 0;
@@ -330,6 +330,7 @@ function snap() {
   S.flea = play.flea ? { stage: 'out' } : null;   // flea flicker: out -> rb -> toss -> back
   S.boot = play.boot || 0;                         // bootleg: QB rolls out this way (-1 left)
   if (S.boot) S.sackTime = 99;                     // on a boot the sack comes from whoever catches you
+  S.scrambleAt = Math.max(1.8, Math.min(3.0, S.sackTime - 0.7)); // the RUN button shows up after about 3s holding the ball (a bit sooner if the pocket is about to cave)
   initAudio(); sfx.hut();
   S.rusher = S.boot ? (S.boot < 0 ? dl[0] : dl[3]) : dl[(Math.random() * dl.length) | 0]; // boot: the backside end comes free
   // defensive assignments for this call
@@ -409,9 +410,50 @@ function histAt(r, t) {
   return h[0] || { x: r.x, z: r.z };
 }
 
+// ---------------- QB scramble: after ~3s holding the ball, tap RUN and take off where you're looking ----------------
+const pastLos = () => !!S.scramble && S.qb.z < losZ() - 0.3;
+function canScramble() {
+  return S.phase === 'live' && !S.scramble && !S.throwQ && !S.ballFlight && !S.handedOff && !S.result && !S.carrier
+    && S.t >= (S.scrambleAt || 3) && !(S.flea && S.flea.stage !== 'back');
+}
+function startScramble() {
+  if (!canScramble()) return;
+  const t = S.t;
+  S.scramble = { t0: t, broke: new Set(), vx: 0, vz: 0 };
+  S.scramble.sackWas = S.sackTime; S.sackTime = 99; S.boot = 0;
+  for (const d of dl) d.scrGo = t + 0.5 + Math.random() * 0.9;                                  // linemen shed their blocks
+  if (S.rusher && t >= S.scramble.sackWas - 1.0) { S.scramble.broke.add(S.rusher); S.rusher.brokeUntil = t + 0.55; S.rusher.scrGo = t + 0.4; } // you slip the guy who was about to sack you
+  for (const d of defs) d.scrGo = t + (d.react || 0.5) * (d.mode === 'man' ? 1.4 : 1.0) + (d.mode === 'blitz' ? 0 : 0.4); // backs turned in coverage: they read it, then come up
+  showBanner('', 'Scramble!'); S.bannerHold = 0.7; sfx.ooh?.();
+}
+function scrambleStep(t, L, dt) {
+  const R = S.scramble, k = Math.min(1, 0.7 + (t - R.t0) * 1.5);
+  const run = Math.max(0, L + QB_DEPTH - S.qb.z);
+  const sp = (6.6 + QB.mobility * 0.16) * k * Math.max(0.75, 1 - Math.max(0, run - 8) * 0.01) * wxf().speed; // QBs tire, and are slower than DBs
+  R.vx = -Math.sin(S.yaw) * sp; R.vz = -Math.cos(S.yaw) * sp;  // run where you're looking
+  S.qb.x += R.vx * dt; S.qb.z = Math.max(-60, S.qb.z + R.vz * dt);
+  const lab = 'QB';
+  if (S.qb.z <= -50) return endPlay({ type: 'run', z: S.qb.z, label: lab });
+  if (Math.abs(S.qb.x) > HALF_W) return endPlay({ type: 'run', z: S.qb.z, label: lab, oob: true });
+  let nd = null, ndd = 99;
+  for (const d of [...defs, ...dl]) {
+    if (d.fall || (R.broke.has(d) && d.brokeUntil > t) || d.stuck || (d.scrGo > t && dl.includes(d))) continue; // linemen still locked in a block can't get you
+    const dd = Math.hypot(d.x - S.qb.x, d.z - S.qb.z); if (dd < ndd) { ndd = dd; nd = d; }
+  }
+  if (nd && ndd < 1.0) {
+    if (!R.broke.has(nd) && Math.random() < 0.11 + QB.mobility * 0.015) { R.broke.add(nd); nd.brokeUntil = t + 0.6; showBanner('', 'Made him miss!'); S.bannerHold = 0.8; sfx.hit(0.7); sfx.ooh?.(); S.shake = 0.25; }
+    else { S.shake = 0.5; endPlay({ type: 'run', z: S.qb.z, label: lab, by: nd }); }
+  }
+}
+function chaseQB(d, sp, dt) {
+  const R = S.scramble, lead = Math.min(1.2, Math.hypot(S.qb.x - d.x, S.qb.z - d.z) / sp) * 0.5;
+  moveToward(d, S.qb.x + R.vx * lead, S.qb.z + R.vz * lead, sp, dt, 0.05);
+}
+
 // ---------------- throwing ----------------
 function requestThrow(label, lob) {
   if (S.phase !== 'live' || S.throwQ || S.ballFlight || S.handedOff || S.result) return;
+  if (pastLos()) return; // can't throw once you've crossed the line
   if (S.flea && S.flea.stage !== 'back') return;
   const r = recv[label];
   const play = PLAYS[S.playIdx];
@@ -422,6 +464,7 @@ function requestThrow(label, lob) {
 
 function requestThrowAway() {
   if (S.phase !== 'live' || S.throwQ || S.ballFlight || S.handedOff || S.result) return;
+  if (pastLos()) return;
   if (S.flea && S.flea.stage !== 'back') return;
   S.throwQ = { label: null, away: true, lob: true, t0: S.t, at: S.t + 0.22 };
 }
@@ -453,7 +496,7 @@ function launchBall() {
   let dx = P.x - from.x, dz = P.z - from.z; let d = Math.hypot(dx, dz);
   let short = false;
   if (d > maxD) { dx *= maxD / d; dz *= maxD / d; d = maxD; short = true; T = d / speed; }
-  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : 1) * wxf().acc; // on the run; weather makes it wobble
+  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : S.scramble ? 1.2 : 1) * wxf().acc; // on the run; weather makes it wobble
   const gx = gauss() * sigma, gz = gauss() * sigma;
   const to = new THREE.Vector3(from.x + dx + gx, 1.4, from.z + dz + gz);
   S.throwRec = { t: S.recT || 0, x: to.x, z: to.z };
@@ -539,6 +582,14 @@ function resultCall(res) {
     if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', y >= 20 ? `${y}-yard catch and run` : `Moves the chains · ${yd(y)}`, c];
     return [(y >= 0 ? '+' : '') + y + ' YDS', y <= 0 ? (y < 0 ? 'Caught behind the line' : 'Stopped at the line') : `${yd(y)} catch`, c];
   }
+  if (lab === 'QB') { // your own scramble
+    const D = S.drive; D.qbCar = (D.qbCar || 0) + 1; D.qbRyd = (D.qbRyd || 0) + y; if (res.td) D.qbRtd = (D.qbRtd || 0) + 1;
+    const T = GM ? GM.totals : {}; const car = (T.car || 0) + D.qbCar, ryd = (T.ryd || 0) + D.qbRyd, rtd = (T.rtd || 0) + (D.qbRtd || 0);
+    const c = GM ? { name: 'You', pos: 'QB', line: `${car} car · ${ryd} yds${rtd ? ` · ${rtd} TD` : ''}` } : null;
+    if (res.td) return ['TOUCHDOWN!', pickOne([`Takes it in himself from ${y}`, `${yd(y)} QB keeper`, 'Scrambles in!']), c];
+    if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', y >= 20 ? `${y}-yard scramble` : `Scrambles for the first · ${yd(y)}`, c];
+    return [(y >= 0 ? '+' : '') + y + ' YDS', y < 0 ? 'Dragged down behind the line' : y === 0 ? 'No gain on the scramble' : `${yd(y)} scramble`, c];
+  }
   // runs
   const g = GM ? gameLine(lab) : null;
   if (g) { g.car++; g.ryd += y; if (res.td) g.rtd++; }
@@ -589,6 +640,7 @@ function endPlay(res) {
   if (S.dc && res.type !== 'delay' && !res.td) small += (small ? ' · ' : '') + 'vs ' + S.dc.name;
   // tackle animation
   if ((res.type === 'catch' || res.type === 'run') && !res.oob && !res.td && S.carrier) tackleFx(S.carrier.e);
+  if (res.label === 'QB' && !res.oob && !res.td && res.by) { flashHit(); startFall(res.by, S.qb.x - res.by.x, S.qb.z - res.by.z, { toward: true, dur: 0.38, slide: 2.5 }); }
   if (res.type === 'sack') { const q = { x: S.qb.x, z: S.qb.z }; const [d] = nearestOf([...dl, ...defs], q); if (d) startFall(d, q.x - d.x, q.z - d.z, { toward: true, dur: 0.38, slide: 2.5 }); }
   showBanner(big, small); showStatCard(card);
   // crowd energy
@@ -1041,15 +1093,19 @@ function simulate(dt) {
   const jogTo = S.carrier ? S.carrier.e : (S.ballFlight ? { x: S.ballFlight.to.x, z: S.ballFlight.to.z } : null);
   if (!S.qbJog && jogTo && (S.cele || (S.carrier ? L - S.carrier.e.z > 6 : t - S.ballFlight.t0 > 0.6))) S.qbJog = true; // after a TD, jog over to the celebration
   const sackedNow = S.result && S.result.type === 'sack';
-  if (S.qbJog && jogTo && !sackedNow) {
+  const scrRun = S.scramble && live && !S.ballFlight && !S.throwQ && !sackedNow;
+  if (scrRun) scrambleStep(t, L, dt);
+  else if (S.qbJog && jogTo && !sackedNow) {
     const q = { x: S.qb.x, z: S.qb.z, vx: 0, vz: 0 }, tz = jogTo.z + 10;
     if (q.z > tz) { moveToward(q, jogTo.x * 0.5, tz, 4.6, dt, 0.6); S.qb.x = q.x; S.qb.z = q.z; }
-  } else if (!sackedNow && S.boot && t > 0.45 && !S.ballFlight) {
+  } else if (S.scramble) { /* planted to throw, or down */ }
+  else if (!sackedNow && S.boot && t > 0.45 && !S.ballFlight) {
     // bootleg: sell the fake, then roll out
     const q = { x: S.qb.x, z: S.qb.z, vx: 0, vz: 0 };
     moveToward(q, S.boot * 11, L + QB_DEPTH + 0.6, 5.2 + QB.mobility * 0.15, dt, 0.4); S.qb.x = q.x; S.qb.z = q.z;
   } else if (!sackedNow && !S.boot) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.6;
   else if (!sackedNow && S.boot && t <= 0.45) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.0;
+  if (S.result) return; // tackled on the scramble
   // flea flicker: handoff, pitch back to the QB
   if (S.flea && live) fleaStep(t, L);
 
@@ -1132,6 +1188,11 @@ function simulate(dt) {
   const f = S.ballFlight;
   for (const d of defs) {
     if (d.fall) continue;
+    if (S.scramble && live && !f && !(d.stuck)) {
+      const cover = d.mode === 'man' && !d.role2 && !pastLos(); // man defenders stay with their guy until you cross the line
+      if (t >= d.scrGo && !cover) { chaseQB(d, d.speed * Math.min(1, 0.62 + (t - d.scrGo) * 0.35), dt); continue; } // turn and get going
+      if (d.mode === 'blitz') { chaseQB(d, d.speed * 0.9, dt); continue; }
+    }
     if (C && live) {
       // pursue the carrier (runs: converge on the tackle spot)
       if (C.kind === 'run') {
@@ -1211,6 +1272,9 @@ function simulate(dt) {
   for (let i = 0; i < dl.length; i++) {
     const d = dl[i], o = ol[d.opp];
     if (d.fall) continue;
+    if (S.scramble && live && !f) {
+      if (t >= d.scrGo) { d.engaged = false; o.engaged = false; chaseQB(d, 5.3 * DIFF[difficulty].defSpeed, dt); moveToward(o, d.x + 0.6, d.z + 1.0, 4.0, dt, 0.3); continue; }
+    }
     if (S.boot && live && !f && t > 0.5) {
       const free = d === S.rusher, sp = free ? 6.6 * DIFF[difficulty].defSpeed : 4.0;
       d.engaged = false; o.engaged = false;
@@ -1373,7 +1437,7 @@ function syncMeshes(dt) {
   // camera at the QB's eyes
   let shakeX = 0, shakeY = 0;
   if (S.shake > 0) { S.shake -= dt; shakeX = (Math.random() - 0.5) * 0.12 * S.shake; shakeY = (Math.random() - 0.5) * 0.12 * S.shake; }
-  const sacked = S.result && S.result.type === 'sack';
+  const sacked = S.result && (S.result.type === 'sack' || (S.result.label === 'QB' && S.result.by)); // sacked, or brought down on a scramble
   const floored = S.phase === 'intret' && S.ret && S.ret.qbStun > S.ret.t;
   const eyeY = sacked ? Math.max(0.6, 2.15 - (2.0 - S.resultTimer) * 2.5) : floored ? 1.1 : 2.15;
   camera.position.set(S.qb.x + shakeX, eyeY + shakeY, S.qb.z);
@@ -1457,7 +1521,7 @@ function updateButtons() {
   const play = PLAYS[S.playIdx];
   for (const [k, b] of Object.entries(rbtn)) {
     const r = recv[k];
-    if (hide || (S.carrier && S.carrier.e !== r && S.phase !== 'presnap') || r.state === 'carry') { b.classList.add('hidden'); continue; }
+    if (hide || pastLos() || (S.carrier && S.carrier.e !== r && S.phase !== 'presnap') || r.state === 'carry') { b.classList.add('hidden'); continue; }
     b.classList.remove('hidden');
     b.classList.toggle('canmotion', canMotion(k));
     b.classList.toggle('dim', (S.phase === 'presnap' && !canMotion(k)) || !!S.ballFlight || !!S.throwQ || !!(S.flea && S.flea.stage !== 'back'));
@@ -1531,6 +1595,11 @@ function updateHandBtn() {
   const play = PLAYS[S.playIdx]; const r = recv.RB;
   const on = S.phase === 'live' && play.type === 'run' && !S.handedOff && r.state === 'mesh' && !S.throwQ;
   const el = document.getElementById('handBtn');
+  if (el.classList.contains('show') !== on) el.classList.toggle('show', on);
+}
+function updateRunBtn() {
+  const on = canScramble();
+  const el = document.getElementById('runBtn');
   if (el.classList.contains('show') !== on) el.classList.toggle('show', on);
 }
 function updateAwayBtn() {
@@ -1641,6 +1710,7 @@ function closeAudible() { document.getElementById('audibleOv').classList.remove(
 
 document.getElementById('snapBtn').onclick = snap;
 document.getElementById('awayBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); requestThrowAway(); });
+document.getElementById('runBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); startScramble(); });
 document.getElementById('handBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); if (S.phase === 'live' && !S.handedOff && recv.RB.state === 'mesh') handoff(); });
 window.addEventListener('pointerdown', () => initAudio(), { capture: true });
 const sndBtn = document.getElementById('soundBtn');
@@ -1828,7 +1898,7 @@ function showOppOverlay(res, note) {
 }
 function gameDriveOver(title, sub, o = {}) {
   const d = S.drive, T = GM.totals;
-  T.cmp += d.comp; T.att += d.att; T.pyd += d.passYds; T.ptd += d.ptd; T.int += d.int;
+  T.cmp += d.comp; T.att += d.att; T.pyd += d.passYds; T.ptd += d.ptd; T.int += d.int; T.car += d.qbCar || 0; T.ryd += d.qbRyd || 0; T.rtd += d.qbRtd || 0;
   const pts = S.session.points - (GM.ptsSeen || 0); GM.ptsSeen = S.session.points; GM.my += pts;
   if (o.pickSix) GM.opp += 7;
   if (o.safety) GM.opp += 2;
@@ -1936,7 +2006,7 @@ renderer.setAnimationLoop(() => {
   updateButtons();
   updateClock();
   updateHandBtn();
-  updateAwayBtn();
+  updateAwayBtn(); updateRunBtn();
   updateAlert();
   updatePts();
   if (GM) updateScoreboard();
@@ -1956,6 +2026,11 @@ if (new URLSearchParams(location.search).has('test')) {
     const dkey = S.dc.key;
     step(play.type === 'run' ? 30 : Math.round(60 * (1.4 + (trial % 4) * 0.5))); // hand off right away, like a player would
     if (play.type === 'run') handoff();
+    else if (new URLSearchParams(location.search).has('scr') && trial % 2 === 1) { // scramble test: wait for RUN, take off straight ahead
+      let g2 = 0; while (S.phase === 'live' && !canScramble() && g2++ < 600) step(1);
+      startScramble(); S.yaw = (trial % 4 < 2 ? -1 : 1) * (0.3 + (trial % 3) * 0.25);
+      tally.scrStarted = (tally.scrStarted || 0) + (S.scramble ? 1 : 0);
+    }
     else {
       let best = 'X', bestSep = -1;
       for (const [k, r] of Object.entries(recv)) {
@@ -1966,12 +2041,25 @@ if (new URLSearchParams(location.search).has('test')) {
       while (S.flea && S.flea.stage !== 'back' && S.phase === 'live') step(1); // wait for the pitch back
       requestThrow(best, trial % 4 === 0);
     }
-    let guard = 0; while (S.phase === 'live' && guard++ < 1200) step(1);
+    let guard = 0;
+    while (S.phase === 'live' && guard++ < 1200) {
+      if (S.scramble && !S.throwQ && !S.ballFlight) { // steer for the most open lane, like a player would
+        let best = S.yaw, bs = -1e9;
+        for (let y = -1.3; y <= 1.31; y += 0.1) {
+          const dx = -Math.sin(y), dz = -Math.cos(y); let sc = -Math.abs(y - S.yaw) * 2;
+          for (const d of [...defs, ...dl]) { const rx = d.x - S.qb.x, rz = d.z - S.qb.z, along = rx * dx + rz * dz; if (along < -1 || along > 9) continue; const off = Math.abs(rx * dz - rz * dx); sc -= Math.max(0, 3 - off) * (9 - along); }
+          if (Math.abs(S.qb.x - dx * 5) > HALF_W - 2) sc -= 50;
+          if (sc > bs) { bs = sc; best = y; }
+        }
+        S.yaw += (best - S.yaw) * 0.25;
+      }
+      step(1);
+    }
     if (S.phase === 'presnap' && !S.result) { /* blitz sacked before release */ }
     const r = S.result ? S.result.type + (S.result.td ? '-TD' : '') : 'stuck:' + S.phase;
     tally[r] = (tally[r] || 0) + 1;
     const bk = (tally['by_' + dkey] = tally['by_' + dkey] || {}); bk[r] = (bk[r] || 0) + 1;
-    out.push(`${dkey} ${play.name}: ${r} ${S.result && S.result.yards !== undefined ? S.result.yards : ''}`);
+    out.push(`${S.result && S.result.by && S.scramble ? `[by ${dl.includes(S.result.by) ? 'DL' + dl.indexOf(S.result.by) + (S.result.by === S.rusher ? 'R' : '') : 'DB-' + S.result.by.mode} dt=${(S.t - S.scramble.t0).toFixed(2)} yaw=${S.yaw.toFixed(2)}] ` : ''}${dkey} ${play.name}: ${S.result && S.result.label === 'QB' ? 'SCR-' : ''}${r} ${S.result && S.result.yards !== undefined ? S.result.yards : ''}`);
   }
   const pre = document.createElement('pre'); pre.id = 'testout';
   pre.textContent = JSON.stringify(tally) + '\n' + out.join('\n'); document.body.appendChild(pre);
@@ -1984,6 +2072,7 @@ if (freezeAt > 0) {
   const throwTo = new URLSearchParams(location.search).get('throw');
   for (let i = 0; i < freezeAt * 60; i++) {
     if (throwTo && i === 72) requestThrow(throwTo, new URLSearchParams(location.search).get('lob') !== '0');
+    const scrAt = parseFloat(new URLSearchParams(location.search).get('scrat')); if (scrAt && i === Math.round(scrAt * 60)) { S.scrambleAt = 0; startScramble(); S.yaw = 0.5; } // debug: scramble at this time
     update(1 / 60); syncMeshes(1 / 60);
   }
   S.phase = 'frozen';
