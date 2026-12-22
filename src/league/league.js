@@ -399,6 +399,28 @@ function seeds(L, conf) {
   const rest = sortTeams(L.teams.filter((t) => t.conf === conf && !winners.includes(t))).slice(0, 3);
   return [...winners, ...rest].map((t) => t.id);
 }
+// "If the season ended today": seeds 1-7, the teams chasing them, and what each has clinched.
+// Clinch math is conservative (a tie counts as the other team catching you).
+export function playoffPicture(L, conf) {
+  const ids = L.playoffs ? L.playoffs.seeds[conf] : seeds(L, conf);
+  const left = L.phase === 'regular' ? Math.max(0, L.schedule.length - L.week) : 0;
+  const confT = L.teams.filter((t) => t.conf === conf);
+  const W = (t) => t.w + t.t * 0.5, MAX = (t) => W(t) + left;
+  const status = (t) => {
+    const others = confT.filter((o) => o !== t), rivals = others.filter((o) => o.div === t.div);
+    if (!others.some((o) => MAX(o) >= W(t))) return 'z';                    // top seed
+    if (!rivals.some((o) => MAX(o) >= W(t))) return 'y';                    // division
+    if (others.filter((o) => MAX(o) >= W(t)).length < 7) return 'x';         // playoff spot
+    if (others.filter((o) => W(o) > MAX(t)).length >= 7 && rivals.some((o) => W(o) > MAX(t))) return 'e';
+    return '';
+  };
+  const seven = L.teams.find((t) => t.id === ids[6]);
+  const gb = (t) => ((W(seven) - W(t)) + ((t.l + t.t * 0.5) - (seven.l + seven.t * 0.5))) / 2;
+  const row = (t, i) => ({ id: t.id, seed: i + 1, divWin: i < 4, div: t.div, status: status(t), gb: i < 0 ? gb(t) : 0 });
+  const seeded = ids.map((id, i) => row(L.teams.find((t) => t.id === id), i));
+  const hunt = sortTeams(confT.filter((t) => !ids.includes(t.id))).map((t) => ({ id: t.id, seed: null, div: t.div, status: status(t), gb: gb(t) }));
+  return { seeded, hunt, left };
+}
 const ROUNDS = ['Wild Card', 'Divisional', 'Conference Title', 'Super Bowl'];
 function startPlayoffs(L) {
   L.mvpFinal = mvpScores(L)[0]?.id || null; // the award is regular season only

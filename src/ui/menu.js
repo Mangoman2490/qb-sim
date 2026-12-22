@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 team progression'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 playoff picture'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -290,8 +290,37 @@ TABS.schedule = (box) => {
         <td>${st ? `<span class="m-tag gold">${esc(st.title)}</span>` : ''}${r ? ' <span class="m-small m-muted">Box score ›</span>' : ''}</td></tr>`; }).join('')}
   </table></div>`;
 };
+let standView = 'divs';
+function playoffPictureHTML() {
+  const me = L.user.teamId;
+  const CL = { z: ['z', 'Clinched No. 1 seed'], y: ['y', 'Clinched division'], x: ['x', 'Clinched playoff spot'], e: ['e', 'Eliminated'] };
+  const gbTxt = (g) => g <= 0 ? '—' : (g % 1 ? g.toFixed(1) : g) + ' GB';
+  const line = (r, right) => { const t = L.teams.find((x) => x.id === r.id); const out = L.playoffs && L.playoffs.alive && !Object.values(L.playoffs.alive).flat().includes(r.id) && L.phase !== 'regular';
+    return `<div class="pr ${r.id === me ? 'me' : ''}" style="${out ? 'opacity:.45' : ''}"><span class="rk">${r.seed ?? ''}</span>${badge(r.id, 'sm')}<div style="flex:1;min-width:0"><b>${esc(LG.teamInfo(L, r.id).name)}</b>${r.status ? ` <span class="clin ${r.status}" title="${CL[r.status][1]}">${CL[r.status][0]}</span>` : ''}
+      <div class="m-small m-muted">${right}</div></div><b class="num">${rec(t)}</b></div>`; };
+  const conf = (c) => {
+    const P = LG.playoffPicture(L, c);
+    const ab = (id) => esc(LG.teamInfo(L, id).abbr);
+    const s = P.seeded.map((r) => r.id);
+    const hunt = P.hunt.filter((r) => r.status !== 'e').slice(0, 4);
+    if (!hunt.some((r) => r.id === me)) { const mine = P.hunt.find((r) => r.id === me); if (mine) hunt.push(mine); }
+    return `<div class="m-card" style="padding:10px"><h3 class="m-h3">${CONF_NAME[c]}</h3>
+      ${P.seeded.map((r) => line(r, r.seed === 1 ? `${r.div} leader · first-round bye` : r.divWin ? `${r.div} leader` : 'Wild card')).join('')}
+      ${L.phase === 'regular' ? `<div class="m-small m-muted" style="margin:10px 2px 4px;font-weight:800;letter-spacing:.08em">IN THE HUNT</div>
+      ${hunt.map((r) => line(r, gbTxt(r.gb) + (r.status === 'e' ? '' : ''))).join('') || '<p class="m-small m-muted">Nobody close.</p>'}
+      <div class="m-small m-muted" style="margin-top:8px">Wild Card if it ended today: <b>${ab(s[6])} @ ${ab(s[1])}</b> · <b>${ab(s[5])} @ ${ab(s[2])}</b> · <b>${ab(s[4])} @ ${ab(s[3])}</b></div>` : ''}
+    </div>`;
+  };
+  const P0 = LG.playoffPicture(L, 'AFC');
+  const head = L.phase === 'regular' ? `If the season ended today · ${P0.left} week${P0.left === 1 ? '' : 's'} left` : 'Final seeds';
+  return `<div class="m-small m-muted" style="margin:0 2px 8px">${head} · <span class="clin z">z</span> No. 1 seed <span class="clin y">y</span> division <span class="clin x">x</span> playoff spot <span class="clin e">e</span> eliminated</div>
+    <div class="m-grid" style="grid-template-columns:1fr 1fr;align-items:start">${conf('AFC')}${conf('NFC')}</div>`;
+}
 TABS.standings = (box) => {
   const st = LG.standings(L);
+  const toggle = `<div class="seg2" style="margin-bottom:10px;max-width:340px"><button data-sv="divs" class="${standView === 'divs' ? 'on' : ''}">Divisions</button><button data-sv="pic" class="${standView === 'pic' ? 'on' : ''}">Playoff picture</button></div>`;
+  const wire = () => box.querySelectorAll('[data-sv]').forEach((b) => b.onclick = () => { standView = b.dataset.sv; TABS.standings(box); });
+  if (standView === 'pic') { box.innerHTML = toggle + playoffPictureHTML(); wire(); return; }
   const div = (key) => `<div class="m-card" style="padding:8px"><h3 class="m-h3">${CONF_NAME[key.split(' ')[0]]} ${key.split(' ')[1]}</h3><table class="m-tbl"><tr><th>Team</th><th class="num">W-L</th><th class="num">PF</th><th class="num">PA</th><th class="num">OVR</th></tr>
     ${st[key].map((t) => `<tr class="${t.id === L.user.teamId ? 'me' : ''}"><td><span class="m-row" style="gap:6px">${badge(t.id, 'sm')}${esc(LG.teamInfo(L, t.id).name)}</span></td><td class="num">${rec(t)}</td><td class="num">${t.pf}</td><td class="num">${t.pa}</td><td class="num">${LG.teamOvr(t)}</td></tr>`).join('')}</table></div>`;
   let bracket = '';
@@ -300,7 +329,8 @@ TABS.standings = (box) => {
       <div class="m-grid" style="grid-template-columns:1fr 1fr">${['AFC', 'NFC'].map((c) => `<div><div class="m-small m-muted" style="margin-bottom:4px">${CONF_NAME[c]} seeds</div>${L.playoffs.seeds[c].map((id, i) => `<div class="m-small" style="display:flex;gap:6px;align-items:center;margin-bottom:3px;${L.playoffs.alive[c].includes(id) ? '' : 'opacity:.4;text-decoration:line-through'}">${i + 1}. ${badge(id, 'sm')} ${esc(LG.teamLabel(L, id))}</div>`).join('')}</div>`).join('')}</div>
       ${L.playoffs.results.length ? `<div class="m-small" style="margin-top:8px">${L.playoffs.results.map((g) => `<div>${g.round}: <b>${esc(LG.teamInfo(L, g.winner).abbr)}</b> over ${esc(LG.teamInfo(L, g.winner === g.home ? g.away : g.home).abbr)} ${Math.max(g.result.hs, g.result.as)}-${Math.min(g.result.hs, g.result.as)}</div>`).join('')}</div>` : ''}</div>`;
   }
-  box.innerHTML = bracket + `<div class="m-grid" style="grid-template-columns:1fr 1fr">${Object.keys(st).map(div).join('')}</div>`;
+  box.innerHTML = toggle + bracket + `<div class="m-grid" style="grid-template-columns:1fr 1fr">${Object.keys(st).map(div).join('')}</div>`;
+  wire();
 };
 // ---------------- shared bits: stat lines, player links, pop-up pages ----------------
 const lineFor = (pos, s) => pos === 'QB' ? `${s.cmp || 0}/${s.att || 0} · ${s.pyd || 0} yds · ${s.ptd || 0} TD · ${s.int || 0} INT${s.ryd ? ` · ${s.ryd} rush` : ''}${s.rtd ? ` · ${s.rtd} rush TD` : ''}`

@@ -122,3 +122,8 @@ tr.click:active td, div.click:active { background: rgba(255,255,255,.08); }
   padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
 .m-modal > .m-card { background: #141a23; border-color: rgba(255,255,255,.14); box-shadow: 0 20px 60px rgba(0,0,0,.6); width: min(820px, 100%); max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .m-tag.hot { background: #ff7a3d; color: #2a0f00; }
+
+.clin { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 5px; font-size: 11px; font-weight: 900; text-align: center; text-transform: lowercase; }
+.clin.z { background: #ffcf3d; color: #2a1c00; } .clin.y { background: #2fbf71; color: #00240f; } .clin.x { background: #3d8bff; color: #fff; } .clin.e { background: #e2554a; color: #fff; }
+.pr.me { outline: 2px solid #ffcf3d; }
+.pr .num { min-width: 44px; text-align: right; }
