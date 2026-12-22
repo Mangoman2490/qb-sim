@@ -1,5 +1,6 @@
 // League engine: teams, players, schedule, game sim, standings, stats, playoffs,
 // MVP race, weekly news, story moments, QB progression, contracts and saves.
+import { stadiumFor } from '../stadiums.js';
 import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, FIRST, LAST, ANALYST, STAR_POS } from './data.js';
 import { REAL_ROSTERS } from './rosters.js';
 import { DRAFT_2027, DRAFT_SCHOOLS } from './prospects.js';
@@ -120,7 +121,8 @@ export function syncTeamRatings(L) {
 
 export function signWithTeam(L, teamId, years, pickNo = null) {
   const u = L.user, me = L.players[u.pid];
-  u.teamId = teamId; me.team = teamId; u.contract = { years, signed: L.year };
+  u.teamId = teamId; me.team = teamId; u.contract = { years, signed: L.year }; u.noResign = false; u.hotSeat = null; u.wrBeef = null;
+  if (u.draftYear == null) u.draftYear = L.year;
   if (pickNo) u.pick = pickNo;
   const qb = starterQB(L, teamId, true);
   u.starter = depthChart(L, teamId).starter;
@@ -148,12 +150,16 @@ function starterQB(L, teamId, ignoreUser = false) {
 // The QB drafted right ahead of you becomes your rival
 export function createRival(L, pickNo) {
   if (!pickNo || pickNo <= 1) pickNo = 2;
-  const order = L.draftOrder; const rivalTeam = order[pickNo - 2];
-  if (!rivalTeam || rivalTeam === L.user.teamId) return;
+  // he lands in your division, replacing the worst starting QB there (fallback: your conference)
+  const mt = L.teams.find((t) => t.id === L.user.teamId); if (!mt) return;
+  const qbOf = (t) => starterQB(L, t.id, true)?.rating ?? 60;
+  const pool = L.teams.filter((t) => t.id !== mt.id && t.conf === mt.conf && t.div === mt.div);
+  const rivalTeam = (pool.length ? pool : L.teams.filter((t) => t.id !== mt.id && t.conf === mt.conf)).sort((a, b) => qbOf(a) - qbOf(b))[0]?.id;
+  if (!rivalTeam) return;
   const r = makePlayer(L, 'QB', rivalTeam, { age: 22, rating: 72 + rint(0, 5), rookie: true, college: pick(COLLEGES.filter((c) => c.id !== L.user.college)).id });
   const old = starterQB(L, rivalTeam, true); if (old && old !== r) old.backup = true;
   L.user.rival = r.id;
-  addNews(L, `${fullName(r)} goes ${ord(pickNo - 1)} overall to ${teamLabel(L, rivalTeam)}, one pick ahead of ${fullName(L.players[L.user.pid])}.`, 'draft');
+  addNews(L, `${fullName(r)}, the other big QB of this draft class, goes to ${teamLabel(L, rivalTeam)} and takes over as their starter. Same division as ${fullName(L.players[L.user.pid])}. Twice a year, everyone will compare them.`, 'draft');
 }
 
 // ---------------- schedule ----------------
@@ -176,7 +182,19 @@ export function startSeason(L) {
   for (const p of Object.values(L.players)) p.season = emptyStats();
   L._snap = {}; L.mvpLast = []; L.mvpPrev = [];
   const ids = L.teams.map((t) => t.id).sort(() => R() - 0.5);
-  L.schedule = roundRobin(ids).sort(() => R() - 0.5).slice(0, L.settings.seasonLen);
+  const rounds = roundRobin(ids).sort(() => R() - 0.5);
+  L.schedule = rounds.slice(0, L.settings.seasonLen);
+  // guarantee the games that matter: your rival QB's team and the team you left
+  const me = L.user.teamId, must = [];
+  const rvT = L.user.rival && L.players[L.user.rival]?.team; if (rvT && rvT !== me) must.push(rvT);
+  const old = (L.user.formerTeams || []).filter((t) => t !== me).slice(-1)[0]; if (old && !must.includes(old)) must.push(old);
+  const vs = (r, o) => r.some((g) => (g.home === me && g.away === o) || (g.away === me && g.home === o));
+  for (const opp of must) {
+    if (L.schedule.some((r) => vs(r, opp))) continue;
+    const r = rounds.slice(L.schedule.length).find((x) => vs(x, opp)); if (!r) continue;
+    const free = L.schedule.map((x, i) => i).filter((i) => i > 0 && !must.some((o) => vs(L.schedule[i], o)));
+    if (free.length) L.schedule[pick(free)] = r;
+  }
   for (const t of L.teams) t.fired = false;
   L.power = null; updatePower(L);
   planStories(L);
@@ -298,6 +316,27 @@ export function userGameThisWeek(L) {
 }
 
 // Pregame info the game screen needs (team colors, opponent strength, story challenge, special start)
+// Weather for a game, decided once and kept on the game. Domes and covered roofs never get any.
+const COLD = new Set(['BUF', 'NE', 'NYK', 'NYE', 'BAL', 'CIN', 'CLE', 'PIT', 'DEN', 'KC', 'PHI', 'WAS', 'CHI', 'GB', 'TEN', 'CAR']);
+const SNOWY = new Set(['BUF', 'GB', 'CHI', 'CLE', 'DEN', 'NE', 'PIT']);
+const WET = { SEA: 0.3, MIA: 0.16, TB: 0.16, JAX: 0.16, CAR: 0.14, NE: 0.14, NYK: 0.13, NYE: 0.13, PHI: 0.13, WAS: 0.13, BAL: 0.13 };
+export function weatherFor(L, g) {
+  if (!g) return null;
+  if (g.weather !== undefined) return g.weather;
+  const st = stadiumFor(g.home);
+  let w = 'clear';
+  if (!['dome', 'oculus', 'canopy'].includes(st.roof)) {
+    const n = L.schedule.length, p = L.phase === 'playoffs' ? 1 : L.week / Math.max(1, n - 1);
+    const story = currentStory(L);
+    let snow = COLD.has(g.home) && p >= 0.5 ? (p >= 0.72 ? 0.24 : 0.1) + (SNOWY.has(g.home) ? 0.12 : 0) : 0;
+    if (story?.holiday === 'christmas' && COLD.has(g.home)) snow += 0.25;
+    const rain = WET[g.home] ?? 0.09;
+    const r = R();
+    w = r < snow ? 'snow' : r < snow + rain ? 'rain' : 'clear';
+  }
+  g.weather = w;
+  return w;
+}
 export function pregame(L) {
   const g = userGameThisWeek(L); if (!g) return null;
   const me = L.user.teamId, opp = g.home === me ? g.away : g.home;
@@ -311,6 +350,7 @@ export function pregame(L) {
     label: L.phase === 'playoffs' ? L.playoffs.roundName : `Week ${L.week + 1}`,
     playoff: L.phase === 'playoffs',
     names: offenseNames(L, me),
+    weather: weatherFor(L, g),
   };
 }
 
@@ -340,6 +380,7 @@ export function finishUserGame(L, res) {
   (L.user.recent ||= []).push({ y: L.year, w: L.week, pr, won, int: userLine.int || 0, ptd: userLine.ptd || 0, pyd: userLine.pyd || 0, opp: home ? g.away : g.home, full: !(story && story.start) });
   if (L.user.recent.length > 5) L.user.recent.shift();
   L.user.lastGame = L.user.recent[L.user.recent.length - 1];
+  if (L.user.starter && !(story && story.start)) wrWantsBall(L, res, story, storyOk);
   coachDecision(L);
   return { xp: Math.max(5, xp), levels: lv, won, story, storyOk };
 }
@@ -548,6 +589,7 @@ const CHALLENGES = [
 function checkChallenge(c, res, won) {
   if (!c) return false;
   const l = res.line;
+  if (c.kind === 'feed') return ((res.lines || {})[c.label]?.tg || 0) >= c.n;
   return c.kind === 'ptd' ? l.ptd >= c.n : c.kind === 'noint' ? l.int === 0 : c.kind === 'pyd' ? l.pyd >= c.n : c.kind === 'win' ? won : false;
 }
 function oppOfWeek(L, w) { const g = L.schedule[w]?.find((x) => x.home === L.user.teamId || x.away === L.user.teamId); return g ? (g.home === L.user.teamId ? g.away : g.home) : null; }
@@ -568,6 +610,23 @@ function planStories(L) {
       winText: `${fullName(me)} steadies the offense after the benching. He'll start next week.`, loseText: `A rough relief outing, but ${fullName(me)} gets the start next week anyway.`,
     });
   }
+  // hot seat: the season opener is a prove-it game
+  const hs = L.user.hotSeat;
+  if (hs && hs.year === L.year && L.user.starter && !used.has(0)) {
+    const rk = hs.pid && L.players[hs.pid];
+    put(0, { kind: 'hotseat', title: 'Prove it', text: `${coachName(L, L.user.teamId)} wouldn't commit to you past this season${rk ? `, and rookie ${fullName(rk)} is waiting` : ''}. No extension until you earn it. Start strong.`, challenge: { kind: 'win', text: 'Win the opener' },
+      winText: `${pname(me)} answers the noise with a Week 1 win.`, loseText: `A rough opener, and the questions about ${pname(me)} get louder.` });
+  }
+  // holiday games: Thanksgiving late in the year, Christmas near the end
+  if (n >= 10) {
+    const hol = [[Math.round(n * 0.68) - 1, 'thanksgiving', 'Thanksgiving football', (o) => `Thanksgiving Day against the ${o}. Families everywhere are watching between turkey and pie. Give them a show.`],
+                 [n - 2, 'christmas', 'Christmas Day game', (o) => `Christmas Day against the ${o}. The whole country is home and the game's on every TV. Make it a gift for your fans.`]];
+    for (const [w, kind, title, txt] of hol) {
+      if (w < 1 || used.has(w)) continue; const o = oppOfWeek(L, w); if (!o) continue;
+      const ch = pick([{ kind: 'ptd', n: 2, text: 'Throw 2+ touchdowns' }, { kind: 'win', text: 'Win the game' }, { kind: 'pyd', n: 250, text: 'Throw for 250+ yards' }]);
+      put(w, { kind, title, text: txt(teamInfo(L, o).name), challenge: ch, holiday: kind, winText: `A ${kind === 'christmas' ? 'Christmas' : 'Thanksgiving'} win for the ${teamInfo(L, L.user.teamId).name}, led by ${pname(me)}.`, loseText: `No holiday cheer for the ${teamInfo(L, L.user.teamId).name}.` });
+    }
+  }
   // rival rookie game, division rivalry, analyst callout
   const cand = [];
   for (let w = 1; w < n - 1; w++) if (!used.has(w)) {
@@ -579,13 +638,15 @@ function planStories(L) {
   const r = cand.find((c) => c.rival);
   if (r && L.stories.filter((s) => s.year === L.year).length < 3) {
     const rv = L.players[L.user.rival];
-    put(r.w, { kind: 'rival', title: 'Rookie rivalry', text: `${fullName(rv)}, the QB drafted one spot ahead of you, comes to town with ${teamInfo(L, r.opp).name}. Everyone's comparing you two.`, challenge: { kind: 'pyd', n: 200, text: 'Outthrow him: 200+ yards' }, winText: `${pname(me)} wins the rookie duel against ${pname(rv)}.`, loseText: `${pname(rv)} gets the better of the rookie matchup this time.` });
+    put(r.w, { kind: 'rival', title: L.year - (rv.drafted?.year || L.user.draftYear || L.year) > 1 || rv.age > 23 ? 'Rival QB' : 'Rookie rivalry', text: `${fullName(rv)}, the QB from your draft class, comes to town with ${teamInfo(L, r.opp).name}. Everyone's comparing you two.`, challenge: { kind: 'pyd', n: 200, text: 'Outthrow him: 200+ yards' }, winText: `${pname(me)} wins the rookie duel against ${pname(rv)}.`, loseText: `${pname(rv)} gets the better of the rookie matchup this time.` });
   }
   const d = cand.find((c) => c.div && !used.has(c.w));
   if (d && L.stories.filter((s) => s.year === L.year).length < 3) put(d.w, { kind: 'rivalry', title: 'Rivalry game', text: `Division rival ${teamInfo(L, d.opp).city} is in town. This one's for bragging rights.`, challenge: { kind: 'win', text: 'Win the game' }, winText: `${teamInfo(L, L.user.teamId).name} take the rivalry game behind ${pname(me)}.`, loseText: `${teamInfo(L, d.opp).name} win the rivalry round. Fans won't forget it.` });
   // revenge game against a team you left
-  const rv2 = cand.find((c) => !used.has(c.w) && (L.user.formerTeams || []).includes(c.opp));
-  if (rv2) put(rv2.w, { kind: 'revenge', title: 'Revenge game', text: `First time facing your old team, the ${teamInfo(L, rv2.opp).name}. They let you walk. Make them regret it.`, challenge: { kind: 'pyd', n: 250, text: 'Throw for 250+ yards' }, winText: `${pname(me)} gets his revenge on the ${teamInfo(L, rv2.opp).name}.`, loseText: `The ${teamInfo(L, rv2.opp).name} get the last laugh against their former QB.` });
+  // every game against a team you used to play for is a rivalry game
+  for (const rv2 of cand.filter((c) => !used.has(c.w) && (L.user.formerTeams || []).includes(c.opp) && c.opp !== L.user.teamId)) {
+    const met = (L.user.facedOld ||= {}); const first = !met[rv2.opp]; met[rv2.opp] = true;
+    put(rv2.w, { kind: 'revenge', title: first ? 'Revenge game' : 'Old team', text: first ? `First time facing your old team, the ${teamInfo(L, rv2.opp).name}. They let you walk. Make them regret it.` : `The ${teamInfo(L, rv2.opp).name} again. Your old locker room, your old fans, and they still haven't forgotten you. Neither have you.`, challenge: { kind: 'pyd', n: 250, text: 'Throw for 250+ yards' }, winText: `${pname(me)} gets his revenge on the ${teamInfo(L, rv2.opp).name}.`, loseText: `The ${teamInfo(L, rv2.opp).name} get the last laugh against their former QB.` }); }
   // rematch with the team that ended last season
   const le = L.user.lastElim; const rm = le && le.year === L.year - 1 && cand.find((c) => !used.has(c.w) && c.opp === le.team);
   if (rm) put(rm.w, { kind: 'rematch', title: 'Playoff rematch', text: `The ${teamInfo(L, rm.opp).name} ended your season in last year's ${le.round}. You haven't forgotten.`, challenge: { kind: 'win', text: 'Win the rematch' }, winText: `Payback: ${teamInfo(L, L.user.teamId).name} beat the team that knocked them out.`, loseText: `The ${teamInfo(L, rm.opp).name} own you again.` });
@@ -649,9 +710,39 @@ function finishSeason(L, champ) {
   seasonAwards(L, mp);
 }
 
+// Missing the playoffs as the starter puts you on the hot seat for next season (no extension, the team drafts a QB).
+// Miss again and the coach hands the job to someone else.
+function hotSeatCheck(L) {
+  const u = L.user; if (!u.teamId) return;
+  const me = L.players[u.pid]; const coach = coachName(L, u.teamId); const nm = teamInfo(L, u.teamId).name;
+  const made = L.playoffs && [...L.playoffs.seeds.AFC, ...L.playoffs.seeds.NFC].includes(u.teamId);
+  const hs = u.hotSeat;
+  if (hs && hs.year === L.year) {
+    u.hotSeat = null;
+    if (made) {
+      addNews(L, `${coach} on ${me.last}: "He answered every question we had. He's our quarterback." Extension talks can begin.`, 'user');
+      take(L, `I'll say it. I doubted ${me.last}. He went out and SHUT ME UP. Respect.`);
+      return;
+    }
+    const rk = hs.pid && L.players[hs.pid]?.team === u.teamId ? L.players[hs.pid] : Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
+    if (u.starter && rk) {
+      u.starter = false; rk.backup = false;
+      addNews(L, `${coach}: "We're going in a different direction at quarterback. ${fullName(rk)} is our starter." ${me.last} heads into the offseason as the backup.`, 'user');
+      take(L, pick([`It's OVER for ${me.last} in ${teamInfo(L, u.teamId).city}. Two years, no playoffs. You can't say they didn't give him a chance.`, `They gave ${me.last} the keys twice and he drove it nowhere both times. ${rk.last}, your time is NOW.`]));
+    }
+    if (u.contract.years <= 1) u.noResign = true;
+    return;
+  }
+  if (u.starter && !made) {
+    u.hotSeat = { year: L.year + 1 };
+    addNews(L, `${coach} on ${me.last}: "We expected more. We're going to look at every option at quarterback. Nothing is guaranteed." The ${nm} won't discuss an extension.`, 'user');
+    take(L, pick([`No playoffs, no extension, and the ${nm} are shopping for quarterbacks. ${me.last} is on the HOTTEST seat in football.`, `Year ${L.year - (u.draftYear || L.year) + 2} for ${me.last} is a prove-it year. Simple as that. Make the playoffs or start packing.`]));
+  }
+}
 // Aging, progression, retirements, contracts. Returns info for the offseason screen.
 export function runOffseason(L) {
   if (L.offDone) return { expired: L.user.contract.years <= 0, report: L.offReport };
+  hotSeatCheck(L);
   syncTeamRatings(L);
   const myId = L.user.teamId, myT = L.teams.find((t) => t.id === myId);
   const before = myT ? Object.values(L.players).filter((p) => p.team === myId && !p.retired && !p.isUser).map((p) => ({ id: p.id, name: fullName(p), pos: p.pos, r: p.rating })) : [];
@@ -716,6 +807,33 @@ export function passerRating(l) {
 }
 export function coachName(L, id) { const t = L.teams.find((x) => x.id === id); if (!t.coach) t.coach = 'Coach ' + pick(LAST); return t.coach; }
 const badGame = (g) => g.pr < 58 || g.int >= 3 || (!g.won && g.pr < 72);
+// Your WR1 wants the ball: low-target games build up into a public complaint, then a "feed him" game.
+function wrWantsBall(L, res, story, storyOk) {
+  const u = L.user; const names = offenseNames(L, u.teamId); const x = names.X; if (!x || !res.lines) return;
+  const wr = Object.values(L.players).find((p) => p.team === u.teamId && p.pos === 'WR' && p.first === x.first && p.last === x.last); if (!wr || wr.rating < 80) return;
+  const tg = res.lines.X?.tg || 0; const me = L.players[u.pid];
+  let B = u.wrBeef && u.wrBeef.pid === wr.id && u.wrBeef.y === L.year ? u.wrBeef : null;
+  if (story?.kind === 'feed' && B) {
+    if (storyOk) { addNews(L, `${fullName(wr)} after a ${tg}-target day: "That's what I'm talking about. Me and ${me.last}, we're good."`, 'team'); u.wrBeef = { ...B, stage: 9 }; }
+    else { addNews(L, `${fullName(wr)} skipped the media after another quiet game. Teammates say he's "fine." He is not fine.`, 'team'); }
+    return;
+  }
+  if (tg >= 6) { if (B && B.stage < 9) B.low = Math.max(0, B.low - 1); return; }
+  if (tg > 3) return;
+  if (!B) B = u.wrBeef = { pid: wr.id, y: L.year, low: 0, stage: 0 };
+  if (B.stage >= 9) return;
+  B.low++;
+  if (B.low === 2 && B.stage === 0) { B.stage = 1; addNews(L, `${fullName(wr)} was seen slamming his helmet on the bench after a ${tg}-target game.`, 'team'); }
+  else if (B.low >= 3 && B.stage === 1) {
+    B.stage = 2;
+    addNews(L, `${fullName(wr)}: "I can't do nothing if I don't get the ball. Look at the tape. I'm open." ${coachName(L, u.teamId)} says it'll be handled in-house.`, 'team');
+    take(L, pick([`${wr.last} is RIGHT! You've got a ${wr.rating}-overall weapon and ${me.last} is throwing it everywhere else? Feed the man!`, `When your best receiver is begging for the ball in public, that's on the quarterback. That's on ${me.last}.`]));
+    const w = L.week + 1;
+    if (w < L.schedule.length && !L.stories.some((s) => s.year === L.year && s.week === w)) L.stories.push({ year: L.year, week: w, done: false, kind: 'feed', title: `Feed ${wr.last}`,
+      text: `${fullName(wr)} went public about his targets. The whole league is watching to see if you look his way.`, challenge: { kind: 'feed', label: 'X', n: 7, text: `Target ${wr.last} (X) 7+ times` },
+      winText: `${pname(me)} and ${pname(wr)} are back on the same page.`, loseText: `The ${pname(me)}-${pname(wr)} situation is getting ugly.` });
+  }
+}
 function coachDecision(L) {
   const u = L.user; if (!u.starter || L.phase !== 'regular') return;
   const last = u.recent.filter((g) => g.y === L.year && g.full).slice(-3);
@@ -730,7 +848,8 @@ function coachDecision(L) {
     return;
   }
   if (u.warned && bads >= patience) {
-    const bk = Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
+    const rk = u.hotSeat?.pid && L.players[u.hotSeat.pid]?.team === u.teamId ? L.players[u.hotSeat.pid] : null;
+    const bk = rk || Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
     if (!bk) return;
     u.starter = false; u.warned = false; u.benchedAt = { y: L.year, w: L.week }; bk.backup = false; u.recent = []; // fresh slate when he gets back in
     addNews(L, `BENCHED: ${coach}: "We're going to start ${fullName(bk)}. ${me.last} needs to watch for a bit." `, 'user');
@@ -982,13 +1101,15 @@ function runDraft(L) {
     // best player available, nudged toward a position the team needs (its weakest tracked starter)
     const need = STAR_POS.map((pos) => ({ pos, r: Math.min(...Object.values(L.players).filter((p) => p.team === tid && p.pos === pos && !p.retired).map((p) => p.rating), 99) })).sort((a, b) => a.r - b.r)[0]?.pos;
     const avail = board.filter((p) => !taken.has(p));
-    const pk = avail.slice(0, 6).find((p) => p.pos === need && R() < 0.6) || avail[0]; if (!pk) break;
+    const hsQB = round === 1 && tid === L.user.teamId && L.user.hotSeat && !L.user.hotSeat.pid ? avail.slice(0, 40).find((p) => p.pos === 'QB') : null;
+    const pk = hsQB || avail.slice(0, 6).find((p) => p.pos === need && R() < 0.6) || avail[0]; if (!pk) break;
     taken.add(pk);
     const no = (round - 1) * 32 + i + 1;
     const rating = clamp(Math.round(81 - pk.rank * 0.17 + gauss() * 2.5), 62, 86);
     picks.push({ no, round, team: tid, name: `${pk.first} ${pk.last}`, pos: pk.pos, college: pk.college, rating });
     if (TRACKED.has(pk.pos)) {
       const p = makePlayer(L, pk.pos, tid, { age: 21 + rint(0, 1), rating, rookie: true, college: pk.college }); p.first = pk.first; p.last = pk.last; p.pot = clamp(rating + rint(4, 14), rating, 99); p.drafted = { year: L.year, no };
+      if (hsQB === pk) { p.backup = true; L.user.hotSeat.pid = p.id; addNews(L, `The ${teamInfo(L, tid).name} draft QB ${pk.first} ${pk.last} with pick ${no}. The message to ${L.players[L.user.pid].last} is loud and clear.`, 'user'); }
       // keep rosters the same size: the weakest veteran at that spot is released
       const need2 = STAR_POS.filter((x) => x === pk.pos).length;
       const room = Object.values(L.players).filter((q) => q.team === tid && q.pos === pk.pos && !q.retired && !q.isUser && q.id !== L.user.rival).sort((a, b) => a.rating - b.rating);
@@ -1004,10 +1125,23 @@ function runDraft(L) {
 function qbBeef(L, deadline) {
   const u = L.user; if (!u.starter || !u.teamId) return;
   const vet = Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
-  if (!vet || vet.rating < 72) return;
+  if (!vet || vet.rating < 72 || vet.age < 27) return; // only real veterans feud or mentor
   const B = (u.beef && u.beef.pid === vet.id && u.beef.y === L.year) ? u.beef : null;
   const me = L.players[u.pid]; const coach = coachName(L, u.teamId);
+  if (B && B.mentor) {
+    if (!B.film && L.week - B.w >= 3 && R() < 0.5) {
+      B.film = true; gainXP(L, 40);
+      addNews(L, `${fullName(vet)} has been staying late to watch film with ${me.last}. "He sees the field better every week." (+40 XP)`, 'user');
+    }
+    return;
+  }
   if (!B) {
+    if (L.week >= 2 && R() < 0.3 && R() < (vet.age >= 31 ? 0.55 : 0.3)) {
+      u.beef = { pid: vet.id, y: L.year, stage: 0, w: L.week, mentor: true }; gainXP(L, 30);
+      addNews(L, `${fullName(vet)} on losing the job to ${me.last}: "I've been where he is. My job now is to help him be great." The vet is taking the kid under his wing. (+30 XP)`, 'user');
+      take(L, pick([`You know what I respect? ${vet.last}. Grown man, lost his job, and he's COACHING the kid up. That's a pro.`, `${vet.last} mentoring ${me.last}? I love it. That's how championship locker rooms are built.`]));
+      return;
+    }
     if (L.week >= 2 && R() < 0.3) {
       u.beef = { pid: vet.id, y: L.year, stage: 1, w: L.week };
       addNews(L, `${fullName(vet)} isn't hiding it: "I'm a starting quarterback in this league. Everybody knows that." He's lost the job to ${me.last}.`, 'user');

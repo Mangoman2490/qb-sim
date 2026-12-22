@@ -55,7 +55,11 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(90, window.innerWidth / window.innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-const { losLine, fdLine, sun, setHome, update: worldUpdate, hype: crowdHype } = buildWorld(scene, renderer);
+const { losLine, fdLine, sun, setHome, setWeather, update: worldUpdate, hype: crowdHype } = buildWorld(scene, renderer);
+// weather for the current game: 'clear' | 'rain' | 'snow' (rain = slick ball, snow = slow footing and a wobbly throw)
+let WX = 'clear';
+const WXF = { clear: { acc: 1, hands: 0, speed: 1, fum: 1, opp: 0 }, rain: { acc: 1.15, hands: 0.07, speed: 0.98, fum: 1.8, opp: -0.03 }, snow: { acc: 1.22, hands: 0.04, speed: 0.94, fum: 1.4, opp: -0.035 } };
+const wxf = () => WXF[WX] || WXF.clear;
 { // soft reflections for helmets and fabric
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -309,7 +313,7 @@ function snap() {
   S.phase = 'live'; S.t = 0;
   for (const [k, r] of Object.entries(recv)) {
     const route = play.routes[k];
-    r.route = route; r.speed = SPEED[r.kind] * (0.97 + Math.random() * 0.06) * (1 + (ovrOf(k) - 80) * 0.006); // better players are faster
+    r.route = route; r.speed = SPEED[r.kind] * (0.97 + Math.random() * 0.06) * (1 + (ovrOf(k) - 80) * 0.006) * wxf().speed; // better players are faster
     r.fake = route === 'fake';
     if (route === 'block') r.state = 'block';
     else if (route === 'run' || route === 'fake') r.state = 'mesh';
@@ -318,7 +322,7 @@ function snap() {
   }
   for (const d of defs) {
     d.react = DIFF[difficulty].react * (0.85 + Math.random() * 0.3) + (play.pa ? 0.3 : 0);
-    d.speed = SPEED.WR * DIFF[difficulty].defSpeed * (d.slow || 1) * (1 + (((GM && GM.cfg.oppDefR) || 80) - 80) * 0.004); // better defenses play faster
+    d.speed = SPEED.WR * DIFF[difficulty].defSpeed * (d.slow || 1) * (1 + (((GM && GM.cfg.oppDefR) || 80) - 80) * 0.004) * wxf().speed; // better defenses play faster
     d.role2 = null;
   }
   const D = DIFF[difficulty];
@@ -449,7 +453,7 @@ function launchBall() {
   let dx = P.x - from.x, dz = P.z - from.z; let d = Math.hypot(dx, dz);
   let short = false;
   if (d > maxD) { dx *= maxD / d; dz *= maxD / d; d = maxD; short = true; T = d / speed; }
-  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : 1); // on the run
+  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : 1) * wxf().acc; // on the run; weather makes it wobble
   const gx = gauss() * sigma, gz = gauss() * sigma;
   const to = new THREE.Vector3(from.x + dx + gx, 1.4, from.z + dz + gz);
   S.throwRec = { t: S.recT || 0, x: to.x, z: to.z };
@@ -485,7 +489,7 @@ function resolveCatch() {
   let contest = dD < 1.5 ? (1.5 - dD) / 1.5 : 0;
   if (dD < dR) contest = Math.min(1, contest + 0.3);
   const hands = (ovrOf(f.target) - 80) * 0.004; // good receivers hang on, especially in traffic
-  if (Math.random() < 0.94 + hands - contest * (0.55 - hands * 2)) {
+  if (Math.random() < 0.94 - wxf().hands + hands - contest * (0.55 - hands * 2)) {
     S.drive.comp++; sfx.catch();
     S.carrier = { e: r, kind: 'yac', catchZ: r.z, broke: new Set(), label: f.target };
     r.state = 'carry'; ball.userData.carry = r;
@@ -522,24 +526,26 @@ function playerName(label, short = false) {
 }
 const pickOne = (a) => a[(Math.random() * a.length) | 0];
 const yd = (n) => `${n} yard${Math.abs(n) === 1 ? '' : 's'}`;
+// The middle banner stays short (no names); who made the play and his day so far goes in a small card on the side.
 function resultCall(res) {
-  const lab = res.label, nm = playerName(lab), sh = playerName(lab, true), y = res.yards;
+  const lab = res.label, y = res.yards;
   const named = !!(GM && GM.cfg.names && GM.cfg.names[lab]);
+  const card = (line) => named ? { name: playerName(lab), pos: lab, line } : null;
   if (res.type === 'catch') {
     const g = GM ? gameLine(lab) : null;
     if (g) { g.rec++; g.yds += y; if (res.td) g.td++; }
-    const tally = !(g && named) ? '' : g.rec === 1 ? `first catch today${g.tg > 1 ? ` (${g.tg} targets)` : ''}` : `${ORD(g.rec)} catch · ${g.tg} targets · ${g.yds} yds`;
-    if (res.td) return ['TOUCHDOWN!', [pickOne([`${nm} hauls it in from ${y} out`, `${nm} with the ${y}-yard score`, `${nm} finds the end zone from ${y}`, `${sh} gets in! ${yd(y)}`]), g && g.td > 1 ? `his ${ORD(g.td)} TD today` : tally].filter(Boolean).join(' · ')];
-    if (res.yards >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', [y >= 20 ? pickOne([`${nm} breaks loose for ${y}`, `${nm} takes it ${y} yards`]) : `${nm} moves the chains, ${yd(y)}`, tally].filter(Boolean).join(' · ')];
-    return [(y >= 0 ? '+' : '') + y + ' YDS', [y <= 0 ? `${nm} stopped ${y < 0 ? 'for a loss' : 'at the line'}` : `${nm} for ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+    const c = g ? card(`${g.rec} rec · ${g.tg} tgt · ${g.yds} yds${g.td ? ` · ${g.td} TD` : ''}`) : null;
+    if (res.td) return ['TOUCHDOWN!', pickOne([`From ${y} yards out`, `${yd(y)} score`, `Hauled in from ${y}`]), c];
+    if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', y >= 20 ? `${y}-yard catch and run` : `Moves the chains · ${yd(y)}`, c];
+    return [(y >= 0 ? '+' : '') + y + ' YDS', y <= 0 ? (y < 0 ? 'Caught behind the line' : 'Stopped at the line') : `${yd(y)} catch`, c];
   }
   // runs
   const g = GM ? gameLine(lab) : null;
   if (g) { g.car++; g.ryd += y; if (res.td) g.rtd++; }
-  const tally = !(g && named) || g.car === 1 ? '' : `${g.car} carries, ${g.ryd} yds today`;
-  if (res.td) return ['TOUCHDOWN!', [pickOne([`${nm} punches it in from ${y}`, `${nm} walks in, ${yd(y)}`, `${sh} breaks the plane!`]), tally].filter(Boolean).join(' · ')];
-  if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', [y >= 20 ? `${nm} bursts through for ${y}` : `${nm} picks up the first, ${yd(y)}`, tally].filter(Boolean).join(' · ')];
-  return [(y >= 0 ? '+' : '') + y + ' YDS', [y < 0 ? `${nm} dropped for a loss` : y === 0 ? `${nm} stuffed at the line` : `${nm} for ${yd(y)}`, tally].filter(Boolean).join(' · ')];
+  const c = g ? card(`${g.car} car · ${g.ryd} yds${g.rtd ? ` · ${g.rtd} TD` : ''}`) : null;
+  if (res.td) return ['TOUCHDOWN!', pickOne([`Punched in from ${y}`, `${yd(y)} run`, 'Breaks the plane!']), c];
+  if (y >= S.toGo) return [y >= 20 ? 'BIG PLAY' : 'FIRST DOWN', y >= 20 ? `Bursts through for ${y}` : `Picks up the first · ${yd(y)}`, c];
+  return [(y >= 0 ? '+' : '') + y + ' YDS', y < 0 ? 'Dropped for a loss' : y === 0 ? 'Stuffed at the line' : `${yd(y)} run`, c];
 }
 function endPlay(res) {
   if (S.result) return;
@@ -547,17 +553,17 @@ function endPlay(res) {
   S.result = res; S.phase = 'result'; S.resultTimer = 2.0;
   showPresnapUI(false);
   const L = losZ();
-  let big = '', small = '';
+  let big = '', small = '', card = null;
   if (res.type === 'catch' || res.type === 'run') {
     const yds = Math.round(L - res.z);
     res.yards = Math.max(-99, Math.min(yds, 100 - S.ballOn));
     if (res.type === 'catch') S.drive.passYds += res.yards; else S.drive.rushYds += res.yards;
     if (S.ballOn + res.yards >= 100) res.td = true;
-    [big, small] = resultCall(res);
+    [big, small, card] = resultCall(res);
     if (res.oob && !res.td) small += ' · out of bounds';
-    if (!res.td && !res.oob && Math.random() < Math.max(0.004, 0.014 - (ovrOf(res.label) - 80) * 0.0006)) { // ball carrier coughs it up
+    if (!res.td && !res.oob && Math.random() < Math.max(0.004, 0.014 - (ovrOf(res.label) - 80) * 0.0006) * wxf().fum) { // ball carrier coughs it up
       res.fumble = true; res.lost = Math.random() < 0.5;
-      big = 'FUMBLE!'; small = `${playerName(res.label)} coughs it up · ${res.lost ? 'recovered by the defense' : 'you recover'}`;
+      big = 'FUMBLE!'; small = `Coughs it up · ${res.lost ? 'recovered by the defense' : 'you recover'}`;
     }
   } else if (res.type === 'inc') {
     big = 'INCOMPLETE'; res.yards = 0;
@@ -584,7 +590,7 @@ function endPlay(res) {
   // tackle animation
   if ((res.type === 'catch' || res.type === 'run') && !res.oob && !res.td && S.carrier) tackleFx(S.carrier.e);
   if (res.type === 'sack') { const q = { x: S.qb.x, z: S.qb.z }; const [d] = nearestOf([...dl, ...defs], q); if (d) startFall(d, q.x - d.x, q.z - d.z, { toward: true, dur: 0.38, slide: 2.5 }); }
-  showBanner(big, small);
+  showBanner(big, small); showStatCard(card);
   // crowd energy
   const homeO = !GM || GM.cfg.home;
   const good = res.td ? 1 : (res.type === 'catch' || res.type === 'run') ? (res.yards >= 15 ? 0.8 : res.yards >= S.toGo ? 0.45 : 0) : 0;
@@ -1543,12 +1549,20 @@ function showPresnapUI(on) {
   document.getElementById('actions').style.display = on ? '' : 'none';
   document.getElementById('audibleBtn').disabled = S.audibled;
 }
+const statCard = document.getElementById('statCard');
+function showStatCard(c) {
+  if (!c) return statCard.classList.remove('show');
+  statCard.innerHTML = `<span class="sc-pos">${c.pos}</span><div><div class="sc-name"></div><div class="sc-line"></div></div>`;
+  statCard.querySelector('.sc-name').textContent = c.name; statCard.querySelector('.sc-line').textContent = c.line;
+  statCard.classList.add('show');
+}
 function showBanner(big, small) {
+  statCard.classList.remove('show');
   document.getElementById('bannerBig').textContent = big;
   document.getElementById('bannerSmall').textContent = small;
   document.getElementById('banner').classList.add('show');
 }
-function hideBanner() { document.getElementById('banner').classList.remove('show'); }
+function hideBanner() { document.getElementById('banner').classList.remove('show'); statCard.classList.remove('show'); }
 const alertEl = document.getElementById('sackAlert');
 function hideAlert() { alertEl.className = ''; }
 function updateAlert() {
@@ -1704,6 +1718,7 @@ function startGame(cfg, onEnd) {
   if (cfg.difficulty && DIFF[cfg.difficulty]) difficulty = cfg.difficulty;
   resize();
   dressTeams(cfg.me, cfg.opp, cfg.home);
+  WX = cfg.weather || 'clear'; setWeather(WX);
   S.session = { drives: 0, points: 0 }; S.paused = false; setPaused(false);
   S.ballOn = 25; S.down = 1; S.toGo = 10; S.drive = newDriveStats();
   document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu');
@@ -1723,7 +1738,8 @@ function startGame(cfg, onEnd) {
     S.phase = 'driveover'; showPresnapUI(false);
     return oppPossession(25, `${cfg.opp.city} won the toss and took the opening kickoff.`);
   }
-  showBanner(cfg.start ? cfg.label : (cfg.label || 'Kickoff'), `${cfg.home ? 'vs' : 'at'} ${cfg.opp.city}${ch ? ' · Goal: ' + ch : ''}`); S.bannerHold = 2.6;
+  const wxNote = WX === 'snow' ? ' · Snow game' : WX === 'rain' ? ' · Rain' : '';
+  showBanner(cfg.start ? cfg.label : (cfg.label || 'Kickoff'), `${cfg.home ? 'vs' : 'at'} ${cfg.opp.city}${wxNote}${ch ? ' · Goal: ' + ch : ''}`); S.bannerHold = 2.6;
 }
 const qName = (q) => q <= 4 ? ['', '1st', '2nd', '3rd', '4th'][q] : q === 5 ? 'OT' : `${q - 4}OT`;
 const fmtClock = (sec) => { const c = Math.ceil(sec); return `${Math.floor(c / 60)}:${String(c % 60).padStart(2, '0')}`; };
@@ -1750,7 +1766,7 @@ function periodExpired() {
 function simOppDrive(start = 25) {
   // opponents score about like a real NFL offense (~2.3 pts/drive at Pro), more on harder levels and vs weak defenses
   const dAdj = { rookie: -0.05, pro: 0, allpro: 0.05, legend: 0.09 }[difficulty] || 0;
-  const edge = (GM.cfg.oppOff - GM.cfg.myDef) * 0.009 + (start - 25) * 0.006 + dAdj;
+  const edge = (GM.cfg.oppOff - GM.cfg.myDef) * 0.009 + (start - 25) * 0.006 + dAdj + wxf().opp;
   const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
   const r = Math.random(); let kind, pts = 0, end;
   if (r < 0.29 + edge) { kind = 'td'; pts = 7; end = 100; }
@@ -1897,7 +1913,7 @@ function endGame() {
   ['driveOv', 'settingsOv', 'audibleOv', 'oppOv'].forEach((id) => document.getElementById(id).classList.remove('show'));
   document.body.classList.remove('mode-game'); document.body.classList.add('mode-menu');
   updateScoreboard(); S.phase = 'idle';
-  g.onEnd?.({ myScore: g.my, oppScore: g.opp, line: { ...g.totals } });
+  g.onEnd?.({ myScore: g.my, oppScore: g.opp, line: { ...g.totals }, lines: g.cfg.resume ? null : (g.lines || {}) });
 }
 window.QBGame = { start: startGame, simRest: () => GM && simRestOfGame() };
 document.getElementById('simRestBtn').onclick = () => { if (GM) simRestOfGame(); };
@@ -1913,7 +1929,7 @@ renderer.setAnimationLoop(() => {
   const dt = S.paused ? 0 : Math.min(Math.max(timer.getDelta(), 0), 0.05);
   if (S.paused) timer.getDelta();
   update(dt);
-  worldUpdate(dt);
+  worldUpdate(dt, camera);
   syncMeshes(dt);
   updateArms(dt);
   camera.updateMatrixWorld();
@@ -2006,8 +2022,11 @@ if (preAt > 0) {
   for (let i = 0; i < preAt * 60; i++) { if (mo) update(1 / 60); syncMeshes(1 / 60); }
   updateArms(1);
   S.paused = true;
+  const wq = new URLSearchParams(location.search).get('wx'); // ?wx=snow|rain: preview weather
   const hp = new URLSearchParams(location.search).get('home'); // ?home=PIT: view that team's stadium
-  if (hp) import('./league/data.js').then(({ TEAMS }) => { const t = TEAMS.find((x) => x.id === hp); if (t) dressTeams(t, TEAMS.find((x) => x.id !== hp), true); });
+  const applyWx = () => { if (!wq) return; WX = wq; setWeather(wq); for (let i = 0; i < 90; i++) worldUpdate(1 / 60, camera); renderer.render(scene, camera); };
+  if (hp) import('./league/data.js').then(({ TEAMS }) => { const t = TEAMS.find((x) => x.id === hp); if (t) dressTeams(t, TEAMS.find((x) => x.id !== hp), true); applyWx(); setTimeout(applyWx, 1500); });
+  else applyWx();
 }
 
 // test/debug hooks

@@ -91,6 +91,12 @@
     opacity: 0; transition: opacity .18s, transform .18s; pointer-events: none !important; }
   #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   #banner .big { font-size: 38px; font-weight: 900; letter-spacing: .02em; text-shadow: 0 3px 14px rgba(0,0,0,.6); }
+  #statCard { position: absolute; right: 14px; bottom: 20%; display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 8px; border-radius: 12px;
+    background: rgba(8,12,18,.78); border-left: 3px solid #ffcf3d; opacity: 0; transform: translateX(16px); transition: opacity .18s, transform .18s; pointer-events: none !important; max-width: 64vw; }
+  #statCard.show { opacity: 1; transform: none; }
+  #statCard .sc-pos { font-weight: 900; font-size: 13px; background: #ffcf3d; color: #2a1c00; border-radius: 6px; padding: 2px 6px; }
+  #statCard .sc-name { font-weight: 900; font-size: 15px; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #statCard .sc-line { font-size: 12.5px; font-weight: 700; opacity: .85; white-space: nowrap; }
   #banner .small { font-size: 16px; font-weight: 700; opacity: .9; text-shadow: 0 2px 8px rgba(0,0,0,.7); margin-top: 4px; }
 
   .overlay { position: absolute; inset: 0; background: rgba(5,8,12,0.72); display: none; align-items: flex-end;
@@ -228,6 +234,7 @@
   <div id="pts"><div class="pill"><b>+0.0</b><small>PTS</small></div></div>
   <div id="sackAlert"></div>
   <div id="banner"><div class="big" id="bannerBig"></div><div class="small" id="bannerSmall"></div></div>
+  <div id="statCard"></div>
 
   <div class="overlay" id="audibleOv"><div class="sheet">
     <h2>Audible</h2><p>Pick a new play. The play clock is still running.</p>

@@ -230,6 +230,11 @@ export function buildWorld(scene, renderer, home = { id: 'CAR', city: 'Carolina'
   const skyTex = new THREE.CanvasTexture(sc); skyTex.colorSpace = THREE.SRGBColorSpace;
   scene.background = skyTex;
   scene.fog = new THREE.Fog(0xcfe4f5, 110, 260);
+  const greySky = (top, mid, bot) => { const c = document.createElement('canvas'); c.width = 2; c.height = 256; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, top); g.addColorStop(0.55, mid); g.addColorStop(1, bot); x.fillStyle = g; x.fillRect(0, 0, 2, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const rainSky = greySky('#39424b', '#5d6872', '#7d8790'), snowSky = greySky('#7b858f', '#a7b0b8', '#c3cad1');
+  const WXB = { w: 44, h: 18, d: 44 };
+  let wx = 'clear', precip = null, lookIndoor = false, base = null;
 
   const hemi = new THREE.HemisphereLight(0xdfefff, 0x3a5a2a, 0.7); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d8, 2.6);
@@ -384,6 +389,8 @@ export function buildWorld(scene, renderer, home = { id: 'CAR', city: 'Carolina'
     scene.fog.color.set(indoor ? 0x2a2e35 : 0xcfe4f5);
     hemi.intensity = indoor ? 1.05 : 0.7;
     sun.intensity = indoor ? 1.7 : 2.6;
+    lookIndoor = indoor; base = { bg: scene.background, fog: scene.fog.color.getHex(), hemi: hemi.intensity, sun: sun.intensity };
+    applyWeatherLook();
   }
 
   // dress the stadium for the home team (logo may be your custom PNG or the drawn crest)
@@ -401,9 +408,57 @@ export function buildWorld(scene, renderer, home = { id: 'CAR', city: 'Carolina'
     return v;
   }
   setHome(home);
-  // crowd is static dots now; kept as no-ops so the game can still call them
-  const update = () => {}; const hype = () => {};
-  return { losLine, fdLine, sun, setHome, update, hype, homeVersion: () => version };
+  // ---------- weather: grey sky, closer fog, dimmer sun, and falling rain or snow around the camera ----------
+  function setWeather(kind = 'clear') {
+    wx = kind;
+    if (precip) { scene.remove(precip); precip.geometry.dispose(); precip.material.dispose(); precip = null; }
+    if (kind === 'rain' || kind === 'snow') {
+      const rain = kind === 'rain', N = rain ? 2400 : 2000;
+      const seeds = new Float32Array(N * 3);
+      for (let i = 0; i < N; i++) { seeds[i * 3] = (Math.random() - 0.5) * WXB.w; seeds[i * 3 + 1] = Math.random() * WXB.h; seeds[i * 3 + 2] = (Math.random() - 0.5) * WXB.d; }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * (rain ? 6 : 3)), 3));
+      if (rain) precip = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xc4d2de, transparent: true, opacity: 0.5, depthWrite: false }));
+      else {
+        const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d');
+        const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+        const tex = new THREE.CanvasTexture(c);
+        precip = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.12, map: tex, transparent: true, depthWrite: false, color: 0xffffff }));
+      }
+      precip.frustumCulled = false; precip.userData = { rain, seeds, N, t: 0 };
+      scene.add(precip);
+    }
+    applyWeatherLook();
+  }
+  function applyWeatherLook() {
+    scene.fog.near = 110; scene.fog.far = 260;
+    if (base) { scene.background = base.bg; scene.fog.color.setHex(base.fog); hemi.intensity = base.hemi; sun.intensity = base.sun; }
+    if (wx === 'clear' || lookIndoor) return;
+    const snow = wx === 'snow';
+    scene.background = snow ? snowSky : rainSky;
+    scene.fog.color.set(snow ? 0xc3cad1 : 0x7d8790);
+    scene.fog.near = snow ? 40 : 45; scene.fog.far = snow ? 190 : 190;
+    hemi.intensity = snow ? 0.8 : 0.55;
+    sun.intensity = snow ? 1.15 : 0.85;
+  }
+  const camP = new THREE.Vector3();
+  const wrap = (v, w) => ((v + w / 2) % w + w) % w - w / 2;
+  const update = (dt, cam) => {
+    if (!precip || !cam) return;
+    const U = precip.userData; U.t += dt; cam.getWorldPosition(camP);
+    const a = precip.geometry.attributes.position.array, sd = U.seeds;
+    const fall = U.rain ? 21 : 1.5;
+    for (let i = 0; i < U.N; i++) {
+      let y = sd[i * 3 + 1] - fall * dt; if (y < 0) y += WXB.h; sd[i * 3 + 1] = y;
+      let x = camP.x + wrap(sd[i * 3] - camP.x, WXB.w), z = camP.z + wrap(sd[i * 3 + 2] - camP.z, WXB.d);
+      if (U.rain) { const k = i * 6; a[k] = x; a[k + 1] = y; a[k + 2] = z; a[k + 3] = x + 0.06; a[k + 4] = y + 0.6; a[k + 5] = z + 0.03; }
+      else { x += Math.sin(U.t * 0.9 + i) * 0.45; z += Math.cos(U.t * 0.7 + i * 1.3) * 0.3; const k = i * 3; a[k] = x; a[k + 1] = y; a[k + 2] = z; }
+    }
+    precip.geometry.attributes.position.needsUpdate = true;
+  };
+  const hype = () => {};
+  return { losLine, fdLine, sun, setHome, setWeather, update, hype, homeVersion: () => version };
 }
 
 // ---------- players ----------

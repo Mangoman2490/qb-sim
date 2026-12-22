@@ -1,10 +1,11 @@
 // QB Snap menus (landscape): home, saves, new career, draft, season hub, news, MVP race,
 // standings, leaders, my QB, history, team editor, settings, offseason.
 import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../league/data.js';
+import { stadiumFor } from '../stadiums.js';
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 playoff picture'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-22 weather + storylines'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -236,7 +237,7 @@ TABS.week = (box, arg) => {
   const opp = g.home === me ? g.away : g.home; const ot = L.teams.find((t) => t.id === opp); const oi = LG.teamInfo(L, opp);
   const myT = L.teams.find((t) => t.id === me);
   box.innerHTML = `
-    ${arg.welcome ? `<div class="m-card pop" style="margin-bottom:10px;border-color:#ffcf3d"><b>Welcome to ${esc(LG.teamLabel(L, me))}.</b> <span class="m-muted">${L.user.starter ? 'You\'re the starter from day one.' : 'You start as the backup. Be ready when your moment comes.'}${L.user.rival ? ` Your rival ${esc(LG.fullName(L.players[L.user.rival]))} went one pick ahead of you.` : ''}</span></div>` : ''}
+    ${arg.welcome ? `<div class="m-card pop" style="margin-bottom:10px;border-color:#ffcf3d"><b>Welcome to ${esc(LG.teamLabel(L, me))}.</b> <span class="m-muted">${L.user.starter ? 'You\'re the starter from day one.' : 'You start as the backup. Be ready when your moment comes.'}${L.user.rival ? ` Your rival ${esc(LG.fullName(L.players[L.user.rival]))} landed in your division with the ${esc(LG.teamInfo(L, L.players[L.user.rival].team).name)}.` : ''}</span></div>` : ''}
     <div class="m-grid" style="grid-template-columns:1.3fr 1fr;align-items:start">
       <div class="m-card">
         <h3 class="m-h3">${L.phase === 'playoffs' ? L.playoffs.roundName : `Week ${L.week + 1}`} · ${g.home === me ? 'Home' : 'Away'}</h3>
@@ -245,7 +246,7 @@ TABS.week = (box, arg) => {
           <div style="font-size:20px;font-weight:900;opacity:.5">${g.home === me ? 'VS' : 'AT'}</div>
           <div style="text-align:center">${badge(opp, 'lg')}<div class="m-small" style="margin-top:4px">${rec(ot)}</div></div>
           <div style="min-width:0"><div style="font-size:18px;font-weight:900">${esc(oi.city)} ${esc(oi.name)}</div>${ratings(ot)}
-            <div class="m-small m-muted" style="margin-top:4px">${oi.roof === 'dome' ? 'Indoors' : 'Outdoors'} · ${weatherFor(g.home === me ? me : opp)}</div></div>
+            <div class="m-small m-muted" style="margin-top:4px">${weatherLabel(g)}</div></div>
         </div>
         <div class="m-row">
           ${plays ? (halftimeSave() ? `<button class="m-btn gold" id="play" style="flex:1">Resume at halftime<small>Second half, ${halftimeSave().my}-${halftimeSave().opp}</small></button>` : `<button class="m-btn gold" id="play" style="flex:1">${story?.start ? 'Go in' : 'Play game'}<small>${story?.start ? story.start.label + ', ' + story.start.myScore + '-' + story.start.oppScore : `${L.settings.qLen}-min quarters`}</small></button>`) : ''}
@@ -262,13 +263,11 @@ TABS.week = (box, arg) => {
   box.querySelector('#play')?.addEventListener('click', () => playUserGame());
   box.querySelector('#sim').onclick = () => { LG.simRestOfWeek(L); save(); go('hub', { tab: 'week' }); };
 };
-function weatherFor(homeId) {
-  const t = LG.teamInfo(L, homeId); const late = L.phase !== 'regular' || L.week >= L.schedule.length * 0.55;
-  if (t.roof === 'dome') return 'No weather';
-  if ((t.climate === 'snow' || t.climate === 'cold') && late) return 'Snow possible';
-  if (t.climate === 'rain') return 'Rain likely';
-  if (t.climate === 'wind') return 'Windy';
-  return 'Clear';
+function weatherLabel(g) {
+  const wx = LG.weatherFor(L, g);
+  if (wx === 'snow') return '<b style="color:#cfe3ff">❄ Snow game</b> · slow footing, wobbly throws';
+  if (wx === 'rain') return '<b style="color:#9cc3e6">🌧 Rain</b> · slick ball, more drops';
+  return ['dome', 'oculus', 'canopy'].includes(stadiumFor(g.home).roof) ? 'Indoors' : 'Clear skies';
 }
 function weekResultsHTML() {
   const wk = L.phase === 'regular' ? L.schedule[L.week - 1] : L.playoffs?.results?.length ? null : L.schedule[L.schedule.length - 1];
@@ -603,7 +602,8 @@ SCREENS.freeAgency = () => {
     <div class="m-card" style="width:460px"><h2 class="m-h">Your contract is up</h2>
       <p class="m-muted">Re-sign with ${esc(LG.teamLabel(L, L.user.teamId))}, or test free agency and see who calls?</p>
       <div class="m-row"><button class="m-btn gold center" style="flex:1" id="re">Re-sign</button><button class="m-btn center" style="flex:1" id="fa">Free agency</button></div></div></div>`);
-  s.querySelector('#re').onclick = () => go('contract', { team: L.user.teamId, kind: 'resign' });
+  if (L.user.noResign) { const re = s.querySelector('#re'); re.disabled = true; re.innerHTML = `Not offered<small>The ${esc(LG.teamInfo(L, L.user.teamId).name)} moved on</small>`; }
+  s.querySelector('#re').onclick = () => { if (!L.user.noResign) go('contract', { team: L.user.teamId, kind: 'resign' }); };
   s.querySelector('#fa').onclick = () => go('offers', { kind: 'fa' });
 };
 SCREENS.offers = ({ kind }) => {
