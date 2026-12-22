@@ -1,0 +1,31 @@
+// The 2027 draft class: real prospects from ESPN's 2027 rankings (Kiper/Reid/Yates position boards, Dec. 2026)
+// and Jordan Reid's midseason mock. Format: [rank, first, last, pos, college]. Later classes are generated.
+export const DRAFT_2027 = [
+  [1, 'Jeremiah', 'Smith', 'WR', 'Ohio State'], [2, 'Drew', 'Mestemaker', 'QB', 'Oklahoma State'], [3, 'Leonard', 'Moore', 'CB', 'Notre Dame'],
+  [4, 'Colin', 'Simmons', 'EDGE', 'Texas'], [5, 'Charlie', 'Becker', 'WR', 'Indiana'], [6, 'CJ', 'Carr', 'QB', 'Notre Dame'],
+  [7, 'Chris', 'Cole', 'LB', 'Georgia'], [8, 'Xavier', 'Gilliam', 'DT', 'Tennessee'], [9, 'Ashton', 'Hampton', 'CB', 'Clemson'],
+  [10, 'Jordan', 'Seaton', 'OT', 'LSU'], [11, 'Dylan', 'Stewart', 'EDGE', 'South Carolina'], [12, 'Zereoue', 'Williams', 'OT', 'Utah'],
+  [13, 'Jackson', 'Harris', 'WR', 'LSU'], [14, 'Trevor', 'Lauck', 'OT', 'Iowa'], [15, 'Ellis', 'Robinson IV', 'CB', 'Georgia'],
+  [16, 'Nick', 'Marsh', 'WR', 'Indiana'], [17, 'LaNorris', 'Sellers', 'QB', 'South Carolina'], [18, 'Devan', 'Thompkins', 'EDGE', 'Alabama'],
+  [19, 'Greg', 'Johnson', 'IOL', 'Minnesota'], [20, 'Boubacar', 'Traore', 'EDGE', 'Notre Dame'], [21, 'Will', 'Echoles', 'DT', 'Ole Miss'],
+  [22, 'A.J.', 'Holmes Jr.', 'DT', 'Texas Tech'], [23, 'Reed', 'Harris', 'WR', 'Arizona State'], [24, 'Jamari', 'Johnson', 'TE', 'Oregon'],
+  [25, 'KJ', 'Bolden', 'S', 'Georgia'], [26, 'Jadan', 'Baugh', 'RB', 'Florida'], [27, 'Kade', 'Pieper', 'IOL', 'Iowa'],
+  [28, 'Kelley', 'Jones', 'CB', 'Mississippi State'], [29, 'Darian', 'Mensah', 'QB', 'Miami'], [30, 'KJ', 'Duff', 'WR', 'Rutgers'],
+  [31, 'Yhonzae', 'Pierre', 'EDGE', 'Alabama'], [32, 'Anthonie', 'Knapp', 'IOL', 'Notre Dame'], [33, 'Austin', 'Simmons', 'QB', 'Missouri'],
+  [34, 'Trinidad', 'Chambliss', 'QB', 'Ole Miss'], [35, 'Arch', 'Manning', 'QB', 'Texas'], [36, 'LJ', 'Martin', 'RB', 'BYU'],
+  [37, 'Nate', 'Frazier', 'RB', 'Georgia'], [38, 'Dylan', 'Riley', 'RB', 'Boise State'], [39, 'Kewan', 'Lacy', 'RB', 'Ole Miss'],
+  [40, 'Hollywood', 'Smothers', 'RB', 'Texas'], [41, 'Wayshawn', 'Parker', 'RB', 'Utah'], [42, 'Cam', 'Coleman', 'WR', 'Texas'],
+  [43, "Trey'Dez", 'Green', 'TE', 'LSU'], [44, 'Luke', 'Reynolds', 'TE', 'Virginia Tech'], [45, 'Willie', 'Rodriguez', 'TE', 'Kentucky'],
+  [46, 'DJ', 'Vonnahme', 'TE', 'Iowa'], [47, 'Patrick', 'Overmyer', 'TE', 'Houston'], [48, 'Trevor', 'Goosby', 'OT', 'Texas'],
+  [49, 'Lance', 'Heard', 'OT', 'Kentucky'], [50, 'Elijah', 'Paige', 'OT', 'USC'], [51, 'Carter', 'Smith', 'IOL', 'Indiana'],
+  [52, 'Anthony', 'Boswell', 'IOL', 'Houston'], [53, 'Austin', 'Siereveld', 'IOL', 'Ohio State'], [54, 'Evan', 'Tengesdahl', 'IOL', 'Cincinnati'],
+  [55, 'Clev', 'Lubin', 'EDGE', 'Louisville'], [56, 'Princewill', 'Umanmielen', 'EDGE', 'LSU'], [57, 'Marquise', 'Lightfoot', 'EDGE', 'Miami'],
+  [58, 'Emmanuel', 'Oyebadejo', 'EDGE', 'Florida'], [59, 'Jordan', 'Ross', 'EDGE', 'LSU'], [60, 'Will', 'Heldt', 'EDGE', 'Clemson'],
+  [61, 'David', 'Stone', 'DT', 'Oklahoma'], [62, 'Enow', 'Etta', 'DT', 'Michigan'], [63, "A'Mauri", 'Washington', 'DT', 'Oregon'],
+  [64, 'Kyngstonn', 'Viliamu-Asa', 'LB', 'Notre Dame'], [65, 'Rasheem', 'Biles', 'LB', 'Texas'], [66, 'Sammy', 'Omosigho', 'LB', 'UCLA'],
+  [67, 'Tony', 'Rojas', 'LB', 'Penn State'], [68, 'Fred', 'Johnson', 'LB', 'South Carolina'], [69, 'Arion', 'Carter', 'LB', 'Tennessee'],
+  [70, 'Audavion', 'Collins', 'CB', 'Penn State'], [71, 'Ty', 'Benefield', 'S', 'LSU'], [72, 'Brauntae', 'Johnson', 'S', 'Notre Dame'],
+  [73, 'Jelani', 'McDonald', 'S', 'Texas'], [74, 'Kingston', 'Lopa', 'S', 'California'], [75, 'Jaylen', 'McClain', 'S', 'Ohio State'],
+  [76, 'Zach', 'Lutmer', 'S', 'Iowa'],
+];
+export const DRAFT_SCHOOLS = ['Alabama', 'Georgia', 'Ohio State', 'Michigan', 'Texas', 'LSU', 'Oregon', 'Clemson', 'Notre Dame', 'Penn State', 'USC', 'Florida', 'Miami', 'Tennessee', 'Oklahoma', 'Ole Miss', 'Utah', 'Iowa', 'Wisconsin', 'Florida State', 'Texas A&M', 'Auburn', 'Washington', 'Kentucky', 'Missouri', 'Arizona State', 'Boise State', 'TCU', 'Louisville', 'Indiana', 'South Carolina', 'Kansas State', 'UCLA', 'Duke', 'Toledo', 'Fresno State'];

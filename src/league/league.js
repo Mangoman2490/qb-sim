@@ -2,6 +2,7 @@
 // MVP race, weekly news, story moments, QB progression, contracts and saves.
 import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, FIRST, LAST, ANALYST, STAR_POS } from './data.js';
 import { REAL_ROSTERS } from './rosters.js';
+import { DRAFT_2027, DRAFT_SCHOOLS } from './prospects.js';
 
 const R = Math.random;
 const rint = (a, b) => a + Math.floor(R() * (b - a + 1));
@@ -284,7 +285,7 @@ export function pregame(L) {
   const story = currentStory(L);
   return {
     home: g.home === me, me: teamInfo(L, me), opp: teamInfo(L, opp),
-    myDef: defRating(L, me), oppOff: offRating(L, opp),
+    myDef: defRating(L, me), oppOff: offRating(L, opp), oppDefR: L.teams.find((t) => t.id === opp).def,
     qLen: L.settings.qLen, difficulty: L.settings.difficulty,
     attrs: { ...L.user.attrs }, story,
     start: story && story.start ? story.start : null,
@@ -297,9 +298,9 @@ export function pregame(L) {
 // names for the in-game receivers: X/Z = top two WRs, Y = TE, RB, H = a slot receiver (kept per team)
 function offenseNames(L, id) {
   const t = L.teams.find((x) => x.id === id);
-  const nm = (p) => p && { first: p.first, last: p.last, pos: p.pos };
+  const nm = (p) => p && { first: p.first, last: p.last, pos: p.pos, rating: p.rating };
   const wr = teamStars(L, id).filter((p) => p.pos === 'WR' && !p.inj).sort((a, b) => b.rating - a.rating);
-  if (!t.slot) t.slot = { first: pick(FIRST), last: pick(LAST), pos: 'WR' };
+  if (!t.slot) t.slot = { first: pick(FIRST), last: pick(LAST), pos: 'WR', rating: 72 + rint(0, 8) };
   return { X: nm(wr[0]), Z: nm(wr[1]), Y: nm(activeAt(L, id, 'TE')), RB: nm(activeAt(L, id, 'RB')), H: t.slot };
 }
 // res = { myScore, oppScore, line: {cmp, att, pyd, ptd, int, car, ryd, rtd} }
@@ -457,7 +458,7 @@ function updateMvp(L) {
 // ---------------- news ----------------
 function addNews(L, text, kind = 'game', extra = {}) {
   L.news.unshift({ year: L.year, week: L.phase === 'playoffs' ? L.playoffs?.roundName : L.phase === 'regular' ? L.week + 1 : L.phase, text, kind, ...extra });
-  if (L.news.length > 160) L.news.length = 160;
+  if (L.news.length > 320) L.news.length = 320;
 }
 function weeklyNews(L, games, hurt) {
   // biggest single-game lines: compare season totals before/after this week using a snapshot
@@ -620,12 +621,14 @@ export function runOffseason(L) {
   hallOfFame(L);
   // forget retired players (history keeps their names) so saves stay small
   for (const [id, p] of Object.entries(L.players)) if (p.retired && !p.isUser && id !== L.user.rival) delete L.players[id];
+  runDraft(L);
   // fill any star slots opened by retirements with rookies
   for (const t of L.teams) for (const pos of new Set(STAR_POS)) {
     const need = STAR_POS.filter((x) => x === pos).length;
     const have = Object.values(L.players).filter((p) => p.team === t.id && p.pos === pos && !p.retired && !p.isUser).length;
     for (let i = have; i < need; i++) makePlayer(L, pos, t.id, { age: 22, rating: 66 + rint(0, 10), rookie: true });
   }
+  offseasonMoves(L);
   for (const t of L.teams) { const sw = gauss() * 3; t.off = clamp(Math.round(t.off + (81 - t.off) * 0.2 + sw + gauss() * 2.5), 64, 97); t.def = clamp(Math.round(t.def + (81 - t.def) * 0.2 + sw + gauss() * 2.5), 64, 97); }
   L.user.contract.years--;
   L.year++;
@@ -877,6 +880,7 @@ function backgroundStories(L) {
     for (const t of L.teams) delete t.traded;
     if (made) addNews(L, 'The trade deadline has passed.', 'trade');
   }
+  qbBeef(L, w === Math.floor(len * 0.55));
   // a young player breaks out
   if (R() < 0.16) {
     const p = pick(all.filter((x) => x.age <= 25 && x.rating < 84 && x.season.gp));
@@ -898,6 +902,90 @@ function backgroundStories(L) {
   if (mine.streak === 4) addNews(L, `The ${teamInfo(L, me).name} are rolling: four straight wins.`, 'buzz');
   // contract extension
   if (R() < 0.1) { const p = pick(all.filter((x) => x.rating >= 85 && x.age <= 29)); if (p) addNews(L, `${fullName(p)} signs a big extension with ${teamLabel(L, p.team)}.`, 'buzz'); }
+}
+
+// ---------------- the draft: two rounds, worst teams first ----------------
+// 2027 uses the real prospect board; later years get a generated class. Rookies at the positions the sim tracks join the
+// roster and push out the weakest player there; linemen get drafted too but don't join (the sim doesn't track linemen).
+const TRACKED = new Set(STAR_POS);
+function draftClass(L) {
+  if (L.year === 2027) return DRAFT_2027.map(([rank, first, last, pos, college]) => ({ rank, first, last, pos, college }));
+  const POS = ['QB', 'RB', 'WR', 'WR', 'WR', 'TE', 'EDGE', 'EDGE', 'LB', 'CB', 'CB', 'S', 'OT', 'OT', 'IOL', 'IOL', 'DT', 'DT'];
+  return Array.from({ length: 76 }, (_, i) => ({ rank: i + 1, first: pick(FIRST), last: pick(LAST), pos: pick(POS), college: pick(DRAFT_SCHOOLS) }));
+}
+function runDraft(L) {
+  const board = draftClass(L);
+  const order = [...L.teams].sort((a, b) => winPct(a) - winPct(b) || (a.pf - a.pa) - (b.pf - b.pa)).map((t) => t.id);
+  const champ = L.history.champions[0]?.team; if (champ) { order.splice(order.indexOf(champ), 1); order.push(champ); }
+  const picks = []; const taken = new Set();
+  for (let round = 1; round <= 2; round++) for (let i = 0; i < order.length; i++) {
+    const tid = order[i];
+    // best player available, nudged toward a position the team needs (its weakest tracked starter)
+    const need = STAR_POS.map((pos) => ({ pos, r: Math.min(...Object.values(L.players).filter((p) => p.team === tid && p.pos === pos && !p.retired).map((p) => p.rating), 99) })).sort((a, b) => a.r - b.r)[0]?.pos;
+    const avail = board.filter((p) => !taken.has(p));
+    const pk = avail.slice(0, 6).find((p) => p.pos === need && R() < 0.6) || avail[0]; if (!pk) break;
+    taken.add(pk);
+    const no = (round - 1) * 32 + i + 1;
+    const rating = clamp(Math.round(81 - pk.rank * 0.17 + gauss() * 2.5), 62, 86);
+    picks.push({ no, round, team: tid, name: `${pk.first} ${pk.last}`, pos: pk.pos, college: pk.college, rating });
+    if (TRACKED.has(pk.pos)) {
+      const p = makePlayer(L, pk.pos, tid, { age: 21 + rint(0, 1), rating, rookie: true, college: pk.college }); p.first = pk.first; p.last = pk.last; p.pot = clamp(rating + rint(4, 14), rating, 99); p.drafted = { year: L.year, no };
+      // keep rosters the same size: the weakest veteran at that spot is released
+      const need2 = STAR_POS.filter((x) => x === pk.pos).length;
+      const room = Object.values(L.players).filter((q) => q.team === tid && q.pos === pk.pos && !q.retired && !q.isUser && q.id !== L.user.rival).sort((a, b) => a.rating - b.rating);
+      while (room.length > need2 + 1) { const cut = room.shift(); if (cut === p) continue; cut.team = null; cut.retired = true; }
+    }
+  }
+  (L.history.drafts ||= []).unshift({ year: L.year, picks });
+  for (const pk of picks.slice(0, 3)) addNews(L, `${L.year} Draft, pick ${pk.no}: the ${teamInfo(L, pk.team).name} take ${pk.name} (${pk.pos}, ${pk.college}).`, 'draft');
+  for (const pk of picks.filter((x) => x.team === L.user.teamId)) addNews(L, `Your ${teamInfo(L, pk.team).name} draft ${pk.name} (${pk.pos}, ${pk.college}) with pick ${pk.no}.`, 'user');
+}
+
+// ---------------- the QB you replaced isn't happy about it ----------------
+function qbBeef(L, deadline) {
+  const u = L.user; if (!u.starter || !u.teamId) return;
+  const vet = Object.values(L.players).filter((p) => p.team === u.teamId && p.pos === 'QB' && !p.isUser && !p.retired).sort((a, b) => b.rating - a.rating)[0];
+  if (!vet || vet.rating < 72) return;
+  const B = (u.beef && u.beef.pid === vet.id && u.beef.y === L.year) ? u.beef : null;
+  const me = L.players[u.pid]; const coach = coachName(L, u.teamId);
+  if (!B) {
+    if (L.week >= 2 && R() < 0.3) {
+      u.beef = { pid: vet.id, y: L.year, stage: 1, w: L.week };
+      addNews(L, `${fullName(vet)} isn't hiding it: "I'm a starting quarterback in this league. Everybody knows that." He's lost the job to ${me.last}.`, 'user');
+    }
+    return;
+  }
+  if (B.stage === 1 && L.week - B.w >= 2 && R() < 0.45) {
+    B.stage = 2; B.w = L.week;
+    addNews(L, `${fullName(vet)} has asked the ${teamInfo(L, u.teamId).name} to trade him. ${coach}: "We'll do what's best for the team."`, 'user');
+    take(L, pick([`${vet.last} wants OUT. And you know what? Let him go. It's ${me.last}'s team now.`, `A disgruntled backup QB in that locker room? That's a TIME BOMB. Trade him yesterday.`]));
+    return;
+  }
+  if (B.stage === 2 && deadline) tradeVetQB(L, vet, 'at the deadline');
+}
+function tradeVetQB(L, vet, when) {
+  const u = L.user;
+  const dest = L.teams.filter((t) => t.id !== u.teamId).map((t) => ({ t, qb: starterQB(L, t.id, true) })).filter((x) => x.qb && x.qb.rating < vet.rating && x.qb.id !== u.rival).sort((a, b) => a.qb.rating - b.qb.rating)[0];
+  if (!dest) return;
+  const back = dest.qb; vet.team = dest.t.id; vet.backup = false; back.team = u.teamId; back.backup = true;
+  if (u.beef) u.beef.stage = 3;
+  addNews(L, `Trade: ${fullName(vet)} gets his wish ${when}. He's off to ${teamLabel(L, dest.t.id)}, and ${fullName(back)} comes back as the backup.`, 'trade');
+}
+// offseason: veterans change teams in free agency, plus a few trades
+function offseasonMoves(L) {
+  const u = L.user;
+  const pool = Object.values(L.players).filter((p) => p.team && !p.retired && !p.isUser && p.id !== u.rival && p.age >= 26 && !(p.pos === 'QB' && p.team === u.teamId && !u.starter));
+  const moved = new Set(); let fa = 0, tr = 0;
+  for (let n = 0; n < 40 && fa + tr < 14; n++) {
+    const a = pick(pool), b = pick(pool.filter((x) => x.pos === a.pos && x.team !== a.team));
+    if (!a || !b || moved.has(a) || moved.has(b)) continue;
+    if (a.pos === 'QB' && (a.team === u.teamId || b.team === u.teamId)) continue; // don't reshuffle your own QB room
+    const ta = a.team, tb = b.team; a.team = tb; b.team = ta; moved.add(a); moved.add(b);
+    if (R() < 0.75) { fa++; addNews(L, `Free agency: ${fullName(a)} (${a.pos}, ${a.rating} OVR) signs with ${teamLabel(L, tb)}.`, tb === u.teamId || ta === u.teamId ? 'user' : 'trade'); }
+    else { tr++; addNews(L, `Trade: ${teamLabel(L, ta)} send ${fullName(a)} (${a.pos}) to ${teamLabel(L, tb)} for ${fullName(b)}.`, tb === u.teamId || ta === u.teamId ? 'user' : 'trade'); }
+  }
+  // the unhappy backup gets moved in the offseason if it didn't happen at the deadline
+  if (u.beef && u.beef.stage === 2) { const v = L.players[u.beef.pid]; if (v && v.team === u.teamId) tradeVetQB(L, v, 'this offseason'); }
 }
 
 // ---------------- matchup storylines (get a pregame card + challenge) ----------------

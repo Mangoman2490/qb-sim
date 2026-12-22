@@ -309,7 +309,7 @@ function snap() {
   S.phase = 'live'; S.t = 0;
   for (const [k, r] of Object.entries(recv)) {
     const route = play.routes[k];
-    r.route = route; r.speed = SPEED[r.kind] * (0.97 + Math.random() * 0.06);
+    r.route = route; r.speed = SPEED[r.kind] * (0.97 + Math.random() * 0.06) * (1 + (ovrOf(k) - 80) * 0.006); // better players are faster
     r.fake = route === 'fake';
     if (route === 'block') r.state = 'block';
     else if (route === 'run' || route === 'fake') r.state = 'mesh';
@@ -318,7 +318,7 @@ function snap() {
   }
   for (const d of defs) {
     d.react = DIFF[difficulty].react * (0.85 + Math.random() * 0.3) + (play.pa ? 0.3 : 0);
-    d.speed = SPEED.WR * DIFF[difficulty].defSpeed * (d.slow || 1);
+    d.speed = SPEED.WR * DIFF[difficulty].defSpeed * (d.slow || 1) * (1 + (((GM && GM.cfg.oppDefR) || 80) - 80) * 0.004); // better defenses play faster
     d.role2 = null;
   }
   const D = DIFF[difficulty];
@@ -484,7 +484,8 @@ function resolveCatch() {
   }
   let contest = dD < 1.5 ? (1.5 - dD) / 1.5 : 0;
   if (dD < dR) contest = Math.min(1, contest + 0.3);
-  if (Math.random() < 0.94 - contest * 0.55) {
+  const hands = (ovrOf(f.target) - 80) * 0.004; // good receivers hang on, especially in traffic
+  if (Math.random() < 0.94 + hands - contest * (0.55 - hands * 2)) {
     S.drive.comp++; sfx.catch();
     S.carrier = { e: r, kind: 'yac', catchZ: r.z, broke: new Set(), label: f.target };
     r.state = 'carry'; ball.userData.carry = r;
@@ -508,6 +509,9 @@ function handoff() {
 }
 
 // ---------------- results ----------------
+// player ratings from the roster (80 when unknown): speed, hands and tackle-breaking
+const ovrOf = (label) => (GM && GM.cfg.names && GM.cfg.names[label] && GM.cfg.names[label].rating) || 80;
+const breakP = (label, base) => Math.max(0.04, base + (label === 'Y' ? 0.1 : 0) + (ovrOf(label) - 80) * 0.004); // tight ends stiff-arm through arm tackles
 // ---------------- who made the play: names and game totals for the result call ----------------
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 function gameLine(label) { const G2 = (GM.lines ||= {}); return G2[label] || (G2[label] = { tg: 0, rec: 0, yds: 0, td: 0, car: 0, ryd: 0, rtd: 0 }); }
@@ -551,6 +555,10 @@ function endPlay(res) {
     if (S.ballOn + res.yards >= 100) res.td = true;
     [big, small] = resultCall(res);
     if (res.oob && !res.td) small += ' · out of bounds';
+    if (!res.td && !res.oob && Math.random() < Math.max(0.004, 0.014 - (ovrOf(res.label) - 80) * 0.0006)) { // ball carrier coughs it up
+      res.fumble = true; res.lost = Math.random() < 0.5;
+      big = 'FUMBLE!'; small = `${playerName(res.label)} coughs it up · ${res.lost ? 'recovered by the defense' : 'you recover'}`;
+    }
   } else if (res.type === 'inc') {
     big = 'INCOMPLETE'; res.yards = 0;
     const tg = S.ballFlight && S.ballFlight.target;
@@ -560,6 +568,9 @@ function endPlay(res) {
   else if (res.type === 'sack') {
     res.yards = Math.round(L - S.qb.z); big = 'SACKED'; small = `${res.yards} yds`; S.drive.sacks++;
     flashHit();
+    if (GM) GM.sacks = (GM.sacks || 0) + 1;
+    const fumP = Math.min(0.3, 0.06 + 0.035 * ((GM && GM.sacks) || 1)); // a beat-up QB gets stripped more often
+    if (Math.random() < fumP) { res.fumble = true; res.lost = Math.random() < 0.55; big = 'STRIP SACK'; small = res.lost ? 'Fumble! The defense recovers' : 'Fumble! You fall on it'; }
   } else if (res.type === 'delay') { big = 'FLAG'; small = 'Delay of game · 5 yds'; res.yards = -Math.min(5, Math.floor(S.ballOn / 2)); }
   if (res.td) { S.drive.td++; if (res.type === 'catch') S.drive.ptd++; }
   if (res.td && S.carrier) { // the scorer celebrates, teammates join him, the defense pulls up
@@ -599,6 +610,7 @@ function applyResult() {
   if (r.td) { S.session.points += 7; return driveOver('Touchdown!', 'Six points, plus the extra point.'); }
   if (r.type === 'delay') { S.ballOn += r.yards; S.toGo -= r.yards; S.keepPlay = false; return nextSnap(); }
   S.ballOn += r.yards;
+  if (r.fumble && r.lost && S.ballOn > 0) return driveOver('Fumble', r.type === 'sack' ? 'Strip sack. Their defense jumps on it.' : 'Lost fumble. Their ball.', { oppStart: Math.max(1, 100 - S.ballOn) });
   if (S.ballOn <= 0) return driveOver('Safety', 'Tackled in your own end zone. Two points for them.', { safety: true });
   if (r.yards >= S.toGo) { S.down = 1; S.toGo = Math.min(10, 100 - S.ballOn); }
   else { S.down++; S.toGo -= r.yards; }
@@ -1098,11 +1110,11 @@ function simulate(dt) {
     if (C.kind === 'run') {
       // free tacklers: every DB/LB not locked up by a blocker, plus linemen who shed or got passed
       const tk = [...defs.filter((d) => !(d.blockedUntil > t)), ...dl.filter((d) => t > (d.shedAt ?? 1e9))];
-      const brk = { rookie: 0.28, pro: 0.2, allpro: 0.15, legend: 0.1 }[difficulty] ?? 0.2;
+      const brk = breakP('RB', { rookie: 0.28, pro: 0.2, allpro: 0.15, legend: 0.1 }[difficulty] ?? 0.2);
       if (e.z > L - 0.6) { moveToward(e, C.gapX, L - 1.4, 6.6, dt, 0.08); runContact(e, C, t, tk, brk); }
       else openFieldRun(e, C, t, dt, tk, brk, 7.0);
     } else {
-      openFieldRun(e, C, t, dt, defs, 0.15, e.speed * 0.93); // run after the catch
+      openFieldRun(e, C, t, dt, defs, breakP(C.label, 0.15), e.speed * 0.93); // run after the catch: TEs and stars break more tackles
     }
     if (S.result) return; // tackled this frame
     if (e.z <= -50) endPlay({ type: C.kind === 'run' ? 'run' : 'catch', z: e.z, label: C.label });

@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 bigger playbook'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 draft + fumbles'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -466,6 +466,7 @@ TABS.history = (box) => {
     <div class="m-card"><h3 class="m-h3">Single-season records</h3>${recs.map((r) => `<div class="m-small" style="margin-bottom:4px;${r.isUser ? 'color:#ffcf3d;font-weight:800' : ''}">${r.label}: <b>${r.v}</b> · ${esc(r.name)} (${r.year})</div>`).join('') || '<div class="m-muted m-small">—</div>'}</div>
     <div class="m-card"><h3 class="m-h3">Season awards</h3>${(H.awards || []).map((a) => `<div class="m-small" style="margin-bottom:6px"><b>${a.year}</b> · OPOY ${a.opoy ? esc(a.opoy.name) + ` (${a.opoy.pos})` : '—'} · DPOY ${a.dpoy ? esc(a.dpoy.name) + ` (${a.dpoy.pos})` : '—'}
         <div class="m-muted">All-Pro: ${a.allPro.map((x) => `<span style="${x.isUser ? 'color:#ffcf3d;font-weight:800' : ''}">${esc(x.name)} ${x.pos}</span>`).join(', ')}</div></div>`).join('') || '<div class="m-muted m-small">Handed out after the Super Bowl.</div>'}</div>
+    <div class="m-card"><h3 class="m-h3">${H.drafts?.[0] ? H.drafts[0].year + ' Draft · first round' : 'Draft'}</h3>${H.drafts?.[0] ? H.drafts[0].picks.filter((p) => p.round === 1).map((p) => `<div class="m-small m-row" style="gap:6px;margin-bottom:3px;${p.team === L.user.teamId ? 'color:#ffcf3d;font-weight:800' : ''}"><b style="width:22px">${p.no}.</b>${badge(p.team, 'sm')} ${esc(p.name)} <span class="m-muted">${p.pos} · ${esc(p.college)}</span></div>`).join('') : '<div class="m-muted m-small">Held after the Super Bowl. The 2027 class is the real prospect board.</div>'}</div>
     <div class="m-card"><h3 class="m-h3">Hall of Fame</h3>${(H.hof || []).map((h) => `<div class="m-small" style="margin-bottom:6px"><b>${esc(h.name)}</b> <span class="m-muted">${h.pos}${h.team ? ', ' + esc(LG.teamInfo(L, h.team).abbr) : ''} · class of ${h.year}</span><div class="m-muted">${esc(h.line)}${h.awards ? ' · ' + esc(h.awards) : ''}</div></div>`).join('') || '<div class="m-muted m-small">No inductees yet. Great players get in when they retire.</div>'}</div>
     <div class="m-card"><h3 class="m-h3">Your seasons</h3>${H.userSeasons.map((u) => `<div class="m-small" style="margin-bottom:4px">${u.year} · ${esc(LG.teamInfo(L, u.team).abbr)} ${u.w}-${u.l} · ${u.pyd} yds, ${u.ptd} TD ${u.champ ? '<span class="m-tag gold">Champs</span>' : ''} ${u.mvp ? '<span class="m-tag blue">MVP</span>' : ''}</div>`).join('') || '<div class="m-muted m-small">—</div>'}</div>
   </div>`;
