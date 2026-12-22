@@ -71,7 +71,7 @@ export const QB_ATTRS = [
   { id: 'accuracy', name: 'Accuracy', desc: 'How close throws land to where you aimed.' },
   { id: 'release', name: 'Release', desc: 'Time from tap to the ball leaving your hand.' },
   { id: 'vision', name: 'Vision', desc: 'Widens your field of view.' },
-  { id: 'mobility', name: 'Mobility', desc: 'Scramble speed and jukes.' },
+  { id: 'mobility', name: 'Mobility', desc: 'RUN button shows up sooner, faster scrambles, more jukes.' },
   { id: 'knowledge', name: 'Knowledge', desc: 'More audibles; at 6, motion every play; at 8, sack alerts and coverage reads.' },
   { id: 'stamina', name: 'Stamina', desc: 'How long your release stays sharp in a game.' },
 ];

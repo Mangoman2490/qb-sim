@@ -330,7 +330,7 @@ function snap() {
   S.flea = play.flea ? { stage: 'out' } : null;   // flea flicker: out -> rb -> toss -> back
   S.boot = play.boot || 0;                         // bootleg: QB rolls out this way (-1 left)
   if (S.boot) S.sackTime = 99;                     // on a boot the sack comes from whoever catches you
-  S.scrambleAt = Math.max(1.8, Math.min(3.0, S.sackTime - 0.7)); // the RUN button shows up after about 3s holding the ball (a bit sooner if the pocket is about to cave)
+  S.scrambleAt = Math.max(0.8, Math.min(2.5 - QB.mobility * 0.15, S.sackTime - 0.6)); // RUN button: ~2.2s at Mobility 2, 1.0s at 10 (sooner if the pocket is about to cave) holding the ball (a bit sooner if the pocket is about to cave)
   initAudio(); sfx.hut();
   S.rusher = S.boot ? (S.boot < 0 ? dl[0] : dl[3]) : dl[(Math.random() * dl.length) | 0]; // boot: the backside end comes free
   // defensive assignments for this call
@@ -429,7 +429,7 @@ function startScramble() {
 function scrambleStep(t, L, dt) {
   const R = S.scramble, k = Math.min(1, 0.7 + (t - R.t0) * 1.5);
   const run = Math.max(0, L + QB_DEPTH - S.qb.z);
-  const sp = (6.6 + QB.mobility * 0.16) * k * Math.max(0.75, 1 - Math.max(0, run - 8) * 0.01) * wxf().speed; // QBs tire, and are slower than DBs
+  const sp = (6.7 + QB.mobility * 0.25) * k * Math.max(0.75, 1 - Math.max(0, run - 8) * 0.01) * wxf().speed; // QBs tire, and are slower than DBs
   R.vx = -Math.sin(S.yaw) * sp; R.vz = -Math.cos(S.yaw) * sp;  // run where you're looking
   S.qb.x += R.vx * dt; S.qb.z = Math.max(-60, S.qb.z + R.vz * dt);
   const lab = 'QB';
@@ -1273,7 +1273,7 @@ function simulate(dt) {
     const d = dl[i], o = ol[d.opp];
     if (d.fall) continue;
     if (S.scramble && live && !f) {
-      if (t >= d.scrGo) { d.engaged = false; o.engaged = false; chaseQB(d, 5.3 * DIFF[difficulty].defSpeed, dt); moveToward(o, d.x + 0.6, d.z + 1.0, 4.0, dt, 0.3); continue; }
+      if (t >= d.scrGo) { d.engaged = false; o.engaged = false; chaseQB(d, 5.0 * DIFF[difficulty].defSpeed, dt); moveToward(o, d.x + 0.6, d.z + 1.0, 4.0, dt, 0.3); continue; }
     }
     if (S.boot && live && !f && t > 0.5) {
       const free = d === S.rusher, sp = free ? 6.6 * DIFF[difficulty].defSpeed : 4.0;
@@ -2018,6 +2018,7 @@ if (new URLSearchParams(location.search).has('test')) {
   const out = []; const step = (n) => { for (let i = 0; i < n; i++) { update(1 / 60); syncMeshes(1 / 60); camera.updateMatrixWorld(); } };
   const tally = {};
   const N = parseInt(new URLSearchParams(location.search).get('test')) || 60;
+  const mobQ = new URLSearchParams(location.search).get('mob'); if (mobQ) QB.mobility = +mobQ;
   for (let trial = 0; trial < N; trial++) {
     S.ballOn = 30; S.down = 1; S.toGo = 10; S.phase = 'presnap'; S.result = null;
     document.getElementById('driveOv').classList.remove('show');
