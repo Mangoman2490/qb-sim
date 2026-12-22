@@ -40,6 +40,17 @@ export const ROUTES = {
   bubble:   [[3, -1], [9, 0]],
   screen:   [[3, -1.5], [8, -1.5], [9, 8]],
   quickOut: [[0, 5], [8, 5]],
+  comeback:   [[0, 15], [3, 12]],
+  deepOut:    [[0, 15], [11, 15]],
+  speedOut:   [[0, 6], [9, 7]],
+  postCorner: [[0, 10], [-4, 16], [7, 26]],
+  skinny:     [[0, 8], [-4, 32]],
+  whip:       [[0, 5], [-4, 5], [5, 6]],
+  hook:       [[0, 9], [-0.5, 8]],
+  deepCross:  [[0, 10], [-30, 22]],
+  swing:      [[4, -1], [12, 1], [14, 4]],
+  angle:      [[5, 1], [2, 6], [-6, 9]],
+  arrow:      [[3, 1], [9, 4]],
   block:    null,   // stays home and pass-blocks
   run:      'run',  // RB on run plays: goes to the mesh point for the handoff
   fake:     'fake', // play-action: RB fakes the handoff, then blocks
@@ -96,6 +107,51 @@ export const PLAYS = [
     routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
   { name: 'Draw', type: 'run', gap: -1.4, tags: ['run'],
     routes: { X: 'go', Z: 'go', H: 'runBlock', Y: 'block', RB: 'run' } },
+  // ---- more of the playbook (added after the originals so play numbers above stay the same) ----
+  { name: 'Mills', type: 'pass', tags: ['mid', 'deep'],
+    routes: { X: 'post', Z: 'dig', H: 'flat', Y: 'seam', RB: 'check' } },
+  { name: 'Yankee', type: 'pass', pa: true, tags: ['deep'],
+    routes: { X: 'post', Z: 'deepCross', H: 'flat', Y: 'block', RB: 'fake' } },
+  { name: 'Hank', type: 'pass', tags: ['short'],
+    routes: { X: 'curl', Z: 'curl', H: 'hook', Y: 'flat', RB: 'check' } },
+  { name: 'Flood', type: 'pass', tags: ['mid'],
+    routes: { X: 'post', H: 'drag', Z: 'go', Y: 'sail', RB: 'arrow' } },
+  { name: 'Shallow Cross', type: 'pass', tags: ['short', 'mid'],
+    routes: { X: 'go', H: 'shallow', Z: 'dig', Y: 'hook', RB: 'check' } },
+  { name: 'Scissors', type: 'pass', tags: ['mid', 'deep'],
+    routes: { X: 'post', H: 'corner', Z: 'comeback', Y: 'flat', RB: 'check' } },
+  { name: 'Post-Wheel', type: 'pass', tags: ['deep'],
+    routes: { X: 'post', H: 'wheel', Z: 'hitch', Y: 'block', RB: 'check' } },
+  { name: 'Texas', type: 'pass', tags: ['short'],
+    routes: { X: 'go', Z: 'go', H: 'hook', Y: 'seam', RB: 'angle' } },
+  { name: 'Smash-Fade', type: 'pass', tags: ['redzone', 'mid'],
+    routes: { X: 'fade', H: 'corner', Z: 'hitch', Y: 'snag', RB: 'check' } },
+  { name: 'Slot Fade', type: 'pass', tags: ['redzone'],
+    routes: { X: 'hitch', H: 'fade', Z: 'hitch', Y: 'flat', RB: 'block' } },
+  { name: 'Shot Play', type: 'pass', tags: ['deep'],
+    routes: { X: 'postCorner', Z: 'skinny', H: 'drag', Y: 'block', RB: 'block' } },
+  { name: 'Speed Outs', type: 'pass', tags: ['short'],
+    routes: { X: 'speedOut', Z: 'speedOut', H: 'whip', Y: 'flat', RB: 'check' } },
+  { name: 'Comebacks', type: 'pass', tags: ['mid'],
+    routes: { X: 'comeback', Z: 'comeback', H: 'seam', Y: 'hook', RB: 'swing' } },
+  { name: 'Dig-Wheel', type: 'pass', tags: ['mid', 'deep'],
+    routes: { X: 'dig', H: 'wheel', Z: 'go', Y: 'stick', RB: 'check' } },
+  { name: 'PA Shot', type: 'pass', pa: true, tags: ['deep'],
+    routes: { X: 'post', Z: 'go', H: 'deepCross', Y: 'block', RB: 'fake' } },
+  { name: 'Swing', type: 'pass', tags: ['short'],
+    routes: { X: 'go', Z: 'go', H: 'slant', Y: 'block', RB: 'swing' } },
+  { name: 'Deep Outs', type: 'pass', tags: ['mid'],
+    routes: { X: 'deepOut', Z: 'deepOut', H: 'drag', Y: 'seam', RB: 'check' } },
+  { name: 'Toss', type: 'run', gap: 6.3, tags: ['run'],
+    routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
+  { name: 'Duo', type: 'run', gap: 1.6, tags: ['run', 'goalline'],
+    routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
+  { name: 'Trap', type: 'run', gap: -0.6, tags: ['run'],
+    routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
+  { name: 'Stretch Weak', type: 'run', gap: -5.5, tags: ['run'],
+    routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
+  { name: 'Iso', type: 'run', gap: 0.2, tags: ['run', 'goalline'],
+    routes: { X: 'runBlock', Z: 'runBlock', H: 'runBlock', Y: 'block', RB: 'run' } },
 ];
 
 // Coach play call by situation.
@@ -108,12 +164,16 @@ export function coachCall(down, toGo, ballOn, rng = Math.random) {
   if (100 - ballOn <= 12) { weights.deep = 0.2; weights.redzone = 4; } // little room in the red zone
   if (100 - ballOn <= 3) weights.goalline = 5;
   weights.trick = 100 - ballOn > 25 ? 0.35 : 0; // the coach dials up a trick play now and then
-  const scored = PLAYS.map((p) => Math.max(...p.tags.map((t) => weights[t] || 0)));
+  // the coach mixes it up: anything called in the last few plays is much less likely to come back right away
+  const scored = PLAYS.map((p, i) => Math.max(...p.tags.map((t) => weights[t] || 0)) * (RECENT.includes(i) ? 0.1 : 1));
   const total = scored.reduce((a, b) => a + b, 0);
   let r = rng() * total;
-  for (let i = 0; i < PLAYS.length; i++) { r -= scored[i]; if (r <= 0) return i; }
-  return 0;
+  let pickI = 0;
+  for (let i = 0; i < PLAYS.length; i++) { r -= scored[i]; if (r <= 0) { pickI = i; break; } }
+  RECENT.push(pickI); if (RECENT.length > 6) RECENT.shift();
+  return pickI;
 }
+const RECENT = [];
 
 // World waypoints for one receiver. startX/startZ are world coords; downfield is -z.
 export function routeWaypoints(routeName, startX, startZ) {

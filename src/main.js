@@ -602,6 +602,7 @@ function applyResult() {
   if (S.ballOn <= 0) return driveOver('Safety', 'Tackled in your own end zone. Two points for them.', { safety: true });
   if (r.yards >= S.toGo) { S.down = 1; S.toGo = Math.min(10, 100 - S.ballOn); }
   else { S.down++; S.toGo -= r.yards; }
+  const kick = clockKick(); if (kick) return kick();
   if (S.down > 4) return driveOver('Turnover on downs', 'Came up short on 4th down.', { oppStart: 100 - S.ballOn });
   if (S.down === 4 && !(GM && GM.clock <= 0)) {
     const call = fourthDownCall(S.toGo, S.ballOn);
@@ -657,6 +658,26 @@ function nextSnap() {
   if (GM && GM.clock <= 0) return periodExpired();
   setupPlay();
   if (toCall) { showBanner(toCall[0], toCall[1]); S.bannerHold = 1.8; }
+}
+// time's almost up in the half: if a field goal is makeable (and in the 4th, actually helps), send out the kicker now.
+// A running clock gets stopped with a timeout first if one's left.
+function clockKick() {
+  if (!GM || !(GM.q === 2 || GM.q >= 4) || GM.clock <= 0) return null;
+  const left = GM.clock - (GM.running ? 7 : 0); // what's left once the huddle runoff is taken
+  if (left > 21) return null;
+  const c = fourthDownCall(99, S.ballOn, 1, () => 0.999); if (c.call !== 'fg') return null;
+  const diff = myScoreNow() - GM.opp;
+  if (GM.q >= 4 && diff < -3) return null; // a field goal doesn't help: keep going for the touchdown
+  if (GM.q >= 4 && GM.q <= 4 && diff > 0 && GM.clock > 15) return null; // ahead: just run the clock
+  return () => {
+    let note = '';
+    if (GM.running && GM.to && GM.to.me > 0) { GM.to.me--; GM.running = false; note = 'Timeout to stop the clock. '; }
+    else if (GM.running) GM.clock = Math.max(1, GM.clock - 6);
+    const make = Math.max(0.15, Math.min(0.99, 1.02 - Math.max(0, c.dist - 30) * 0.022)), made = Math.random() < make;
+    if (made) S.session.points += 3;
+    GM.clock = Math.max(0, GM.clock - 5);
+    driveOver(made ? 'Field goal is good' : 'Field goal missed', `${note}Out comes the kicker with ${fmtClock(GM.clock + 5)} left: ${c.dist}-yard try.`, { oppStart: made ? 25 : Math.max(20, 107 - S.ballOn) });
+  };
 }
 function forcedKick() {
   // 10-play cap: kick if in range, otherwise punt (never go for it)
@@ -1570,7 +1591,15 @@ function drawCard(cv, play) {
 function audibleSlots() { return QB.knowledge >= 8 ? 3 : QB.knowledge >= 4 ? 2 : 1; }
 function openAudible() {
   if (S.phase !== 'presnap' || S.audibled) return;
-  const pool = PLAYS.map((_, i) => i).filter((i) => i !== S.playIdx).sort(() => Math.random() - 0.5).slice(0, audibleSlots());
+  const n = audibleSlots(); const shuffled = PLAYS.map((_, i) => i).filter((i) => i !== S.playIdx).sort(() => Math.random() - 0.5);
+  let pool = shuffled.slice(0, n);
+  // Knowledge 4+: one option is always the other type (a run if the call is a pass); near the goal line, a short-yardage run
+  if (n >= 2) {
+    const isRun = (i) => PLAYS[i].type === 'run'; const want = isRun(S.playIdx) ? (i) => !isRun(i) : isRun;
+    const nearGoal = 100 - S.ballOn <= 5 || S.toGo <= 2;
+    const pickAlt = shuffled.find((i) => want(i) && (!nearGoal || isRun(S.playIdx) || PLAYS[i].tags.includes('goalline'))) ?? shuffled.find(want);
+    if (pickAlt !== undefined && !pool.some(want)) pool[n - 1] = pickAlt;
+  }
   const wrap = document.getElementById('audibleOpts'); wrap.innerHTML = '';
   for (const i of pool) {
     const b = document.createElement('button'); b.className = 'opt';
@@ -1993,4 +2022,4 @@ if (celeQ) {
   document.title = 'CELE ' + (S.result && S.result.type) + ' td=' + !!(S.result && S.result.td);
   syncMeshes(0); S.paused = true;
 }
-window.QBSIM = { gm: () => GM, S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };
+window.QBSIM = { gm: () => GM, setup: () => setupPlay(), S, recv, defs, snap, intRet: (i) => startIntReturn(defs[i]), requestThrow, handoff, PLAYS, setPlay: (i) => { S.playIdx = i; }, step: (n, dt = 1 / 60) => { for (let i = 0; i < n; i++) { update(dt); syncMeshes(dt); } } };
