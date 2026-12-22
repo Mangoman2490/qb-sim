@@ -98,6 +98,25 @@ export function draftOptions(L) {
   const p = rint(a, b) - 1; return [{ id: order[p], pick: p + 1 }];
 }
 export function teamOvr(t) { return Math.round((t.off + t.def) / 2); }
+// Team ratings move with their non-QB starters (the QB is counted separately in every game).
+// t.core remembers the roster's value the last time we synced; the change goes straight onto off/def.
+const CORE_OFF = ['RB', 'WR', 'WR', 'TE'], CORE_DEF = ['EDGE', 'LB', 'CB', 'S'];
+function rosterCore(L, id) {
+  const by = {};
+  for (const p of Object.values(L.players)) if (p.team === id && !p.retired && !p.isUser && p.pos !== 'QB') (by[p.pos] ||= []).push(p.rating);
+  for (const k in by) by[k].sort((a, b) => b - a);
+  const sum = (slots) => { const used = {}; return slots.reduce((acc, pos) => { const i = used[pos] = (used[pos] ?? -1) + 1; return acc + (by[pos]?.[i] ?? 68); }, 0); };
+  return { o: sum(CORE_OFF) / 6, d: sum(CORE_DEF) / 4 };
+}
+export function syncTeamRatings(L) {
+  for (const t of L.teams) {
+    const c = rosterCore(L, t.id);
+    if (!t.core) { t.core = c; continue; }
+    const dO = Math.round(c.o - t.core.o), dD = Math.round(c.d - t.core.d);
+    if (dO) { t.off = clamp(t.off + dO, 60, 99); t.core.o += dO; }
+    if (dD) { t.def = clamp(t.def + dD, 60, 99); t.core.d += dD; }
+  }
+}
 
 export function signWithTeam(L, teamId, years, pickNo = null) {
   const u = L.user, me = L.players[u.pid];
@@ -152,7 +171,7 @@ function roundRobin(ids) {
   return rounds;
 }
 export function startSeason(L) {
-  L.phase = 'regular'; L.week = 0; L.playoffs = null;
+  L.phase = 'regular'; L.week = 0; L.playoffs = null; L.offDone = false; L.offReport = null;
   for (const t of L.teams) Object.assign(t, { w: 0, l: 0, t: 0, pf: 0, pa: 0, streak: 0 });
   for (const p of Object.values(L.players)) p.season = emptyStats();
   L._snap = {}; L.mvpLast = []; L.mvpPrev = [];
@@ -353,6 +372,7 @@ export function simRestOfWeek(L) {
     playersOfWeek(L, games);
     teamNews(L, games);
     backgroundStories(L);
+    syncTeamRatings(L);
     weeklyTake(L, games);
     updateMvp(L);
     updatePower(L);
@@ -609,6 +629,11 @@ function finishSeason(L, champ) {
 
 // Aging, progression, retirements, contracts. Returns info for the offseason screen.
 export function runOffseason(L) {
+  if (L.offDone) return { expired: L.user.contract.years <= 0, report: L.offReport };
+  syncTeamRatings(L);
+  const myId = L.user.teamId, myT = L.teams.find((t) => t.id === myId);
+  const before = myT ? Object.values(L.players).filter((p) => p.team === myId && !p.retired && !p.isUser).map((p) => ({ id: p.id, name: fullName(p), pos: p.pos, r: p.rating })) : [];
+  const tb = myT ? { off: myT.off, def: myT.def } : null;
   for (const p of Object.values(L.players)) {
     if (p.retired) continue;
     if (p.season.gp) p.career.push({ year: L.year, team: p.team, ...p.season });
@@ -629,10 +654,22 @@ export function runOffseason(L) {
     for (let i = have; i < need; i++) makePlayer(L, pos, t.id, { age: 22, rating: 66 + rint(0, 10), rookie: true });
   }
   offseasonMoves(L);
-  for (const t of L.teams) { const sw = gauss() * 3; t.off = clamp(Math.round(t.off + (81 - t.off) * 0.2 + sw + gauss() * 2.5), 64, 97); t.def = clamp(Math.round(t.def + (81 - t.def) * 0.2 + sw + gauss() * 2.5), 64, 97); }
+  // ratings follow the roster changes, plus a little drift for coaching and the players we don't track (linemen, depth)
+  syncTeamRatings(L);
+  for (const t of L.teams) { t.off = clamp(Math.round(t.off + (81 - t.off) * 0.06 + gauss() * 1.2), 62, 97); t.def = clamp(Math.round(t.def + (81 - t.def) * 0.06 + gauss() * 1.2), 62, 97); }
+  let report = null;
+  if (myT) {
+    const ids = new Set(before.map((b) => b.id));
+    const stayed = before.filter((b) => L.players[b.id]?.team === myId).map((b) => { const p = L.players[b.id]; return { ...b, to: p.rating, age: p.age }; });
+    const left = before.filter((b) => L.players[b.id]?.team !== myId).map((b) => { const p = L.players[b.id]; return { ...b, why: !p ? 'Retired' : p.team ? `Now with the ${teamInfo(L, p.team).name}` : 'Released' }; });
+    const joined = Object.values(L.players).filter((p) => p.team === myId && !p.retired && !p.isUser && !ids.has(p.id))
+      .map((p) => ({ id: p.id, name: fullName(p), pos: p.pos, r: p.rating, age: p.age, how: p.drafted?.year === L.year ? `Drafted · pick ${p.drafted.no}` : p.rookie ? 'Rookie signing' : p.lastTeamBefore ? `From the ${teamInfo(L, p.lastTeamBefore).name}` : 'Signed' }));
+    report = { team: myId, year: L.year + 1, stayed, left, joined, off: [tb.off, myT.off], def: [tb.def, myT.def] };
+  }
   L.user.contract.years--;
   L.year++;
-  return { expired: L.user.contract.years <= 0 };
+  L.offDone = true; L.offReport = report;
+  return { expired: L.user.contract.years <= 0, report };
 }
 // 3 teams that would take you (trade request or free agency)
 export function offers(L, n = 3) {
@@ -967,7 +1004,7 @@ function tradeVetQB(L, vet, when) {
   const u = L.user;
   const dest = L.teams.filter((t) => t.id !== u.teamId).map((t) => ({ t, qb: starterQB(L, t.id, true) })).filter((x) => x.qb && x.qb.rating < vet.rating && x.qb.id !== u.rival).sort((a, b) => a.qb.rating - b.qb.rating)[0];
   if (!dest) return;
-  const back = dest.qb; vet.team = dest.t.id; vet.backup = false; back.team = u.teamId; back.backup = true;
+  const back = dest.qb; vet.team = dest.t.id; vet.backup = false; back.lastTeamBefore = dest.t.id; back.team = u.teamId; back.backup = true;
   if (u.beef) u.beef.stage = 3;
   addNews(L, `Trade: ${fullName(vet)} gets his wish ${when}. He's off to ${teamLabel(L, dest.t.id)}, and ${fullName(back)} comes back as the backup.`, 'trade');
 }
@@ -980,7 +1017,7 @@ function offseasonMoves(L) {
     const a = pick(pool), b = pick(pool.filter((x) => x.pos === a.pos && x.team !== a.team));
     if (!a || !b || moved.has(a) || moved.has(b)) continue;
     if (a.pos === 'QB' && (a.team === u.teamId || b.team === u.teamId)) continue; // don't reshuffle your own QB room
-    const ta = a.team, tb = b.team; a.team = tb; b.team = ta; moved.add(a); moved.add(b);
+    const ta = a.team, tb = b.team; a.lastTeamBefore = ta; b.lastTeamBefore = tb; a.team = tb; b.team = ta; moved.add(a); moved.add(b);
     if (R() < 0.75) { fa++; addNews(L, `Free agency: ${fullName(a)} (${a.pos}, ${a.rating} OVR) signs with ${teamLabel(L, tb)}.`, tb === u.teamId || ta === u.teamId ? 'user' : 'trade'); }
     else { tr++; addNews(L, `Trade: ${teamLabel(L, ta)} send ${fullName(a)} (${a.pos}) to ${teamLabel(L, tb)} for ${fullName(b)}.`, tb === u.teamId || ta === u.teamId ? 'user' : 'trade'); }
   }

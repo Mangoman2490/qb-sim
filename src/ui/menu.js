@@ -4,7 +4,7 @@ import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, CONF_NAME } from '../l
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-21 draft + fumbles'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-21 team progression'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
@@ -528,12 +528,37 @@ SCREENS.offseason = () => {
       <div class="m-card pop" style="animation-delay:.1s"><h3 class="m-h3">Awards</h3><div class="m-small" style="line-height:1.7"><b>MVP:</b> ${mvp ? esc(mvp.name) + ` (${mvp.pos})` : '—'}<br><b>Rookie of the Year:</b> ${roty ? esc(roty.name) + ` (${roty.pos})` : '—'}${L.history.awards?.[0]?.year === L.year ? `<br><b>Off. Player of the Year:</b> ${esc(L.history.awards[0].opoy?.name || '—')}<br><b>Def. Player of the Year:</b> ${esc(L.history.awards[0].dpoy?.name || '—')}` : ''}</div></div>
       <div class="m-card pop" style="animation-delay:.2s"><h3 class="m-h3">Your season</h3><div class="m-small" style="line-height:1.7">${mine.w}-${mine.l} · ${mine.pyd} yds · ${mine.ptd} TD · ${mine.int} INT${mine.champ ? '<br><span class="m-tag gold">Champions</span>' : ''}${mine.mvp ? ' <span class="m-tag blue">MVP</span>' : ''}</div></div>
     </div>
-    <div class="m-row" style="justify-content:flex-end"><button class="m-btn gold" id="next">Start the offseason</button></div>`);
+    <div class="m-row" style="justify-content:flex-end"><button class="m-btn gold" id="next">${L.offDone ? 'Continue the offseason' : 'Start the offseason'}</button></div>`);
   on(s, '[data-tab]', () => { hubTab = 'standings'; SCREENS.hub(); });
   s.querySelector('#next').onclick = () => {
     const r = LG.runOffseason(L); save();
-    go(r.expired ? 'freeAgency' : 'tradeRequest');
+    if (r.report) go('teamReport', { r });
+    else go(r.expired ? 'freeAgency' : 'tradeRequest');
   };
+};
+// Your team before the new season: who got better, who got worse, who came and went.
+SCREENS.teamReport = ({ r }) => {
+  const rp = r.report; const ti = LG.teamInfo(L, rp.team);
+  const arrow = (a, b) => b > a ? `<b style="color:#2fbf71">▲${b - a}</b>` : b < a ? `<b style="color:#e2554a">▼${a - b}</b>` : `<span class="m-muted">—</span>`;
+  const delta = (lbl, [a, b]) => `<div style="text-align:center"><div class="m-small m-muted">${lbl}</div><div style="font-size:22px;font-weight:900">${a} → ${b}</div><div>${arrow(a, b)}</div></div>`;
+  const row = (name, pos, right, sub = '', pid = null) => `<div class="pr"><span class="m-tag" style="min-width:42px;text-align:center">${pos}</span><div style="flex:1">${pid && L.players[pid] ? pLink(L.players[pid]) : `<b>${esc(name)}</b>`}${sub ? `<div class="m-small m-muted">${esc(sub)}</div>` : ''}</div>${right}</div>`;
+  const stayed = [...rp.stayed].sort((a, b) => (b.to - b.r) - (a.to - a.r));
+  const s = screen(`<div class="m-row" style="margin-bottom:10px">${badge(rp.team)}<h2 class="m-h" style="margin:0 0 0 8px">${esc(ti.city)} ${esc(ti.name)} · ${rp.year} preview</h2>
+      <button class="m-btn gold" style="margin-left:auto" id="next">Continue</button></div>
+    <div class="m-grow m-grid" style="grid-template-columns:1.3fr 1fr;align-items:start;overflow:auto">
+      <div class="m-card pop"><h3 class="m-h3">Progression</h3>
+        ${stayed.map((p) => row(p.name, p.pos, `<span style="font-weight:900;min-width:92px;text-align:right">${p.r} → ${p.to} ${arrow(p.r, p.to)}</span>`, `Age ${p.age}`, p.id)).join('') || '<p class="m-muted m-small">No returning players.</p>'}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <div class="m-card pop" style="animation-delay:.1s"><h3 class="m-h3">Team ratings</h3><div class="m-row" style="justify-content:space-around">${delta('Offense', rp.off)}${delta('Defense', rp.def)}</div>
+          <p class="m-small m-muted" style="margin:8px 0 0">Offense and defense move with the players around you.</p></div>
+        <div class="m-card pop" style="animation-delay:.2s"><h3 class="m-h3">New arrivals</h3>
+          ${rp.joined.map((p) => row(p.name, p.pos, `<b>${p.r}</b>`, p.how, p.id)).join('') || '<p class="m-muted m-small">Nobody new.</p>'}</div>
+        <div class="m-card pop" style="animation-delay:.3s"><h3 class="m-h3">Departures</h3>
+          ${rp.left.map((p) => row(p.name, p.pos, `<b class="m-muted">${p.r}</b>`, p.why)).join('') || '<p class="m-muted m-small">Everyone is back.</p>'}</div>
+      </div>
+    </div>`);
+  s.querySelector('#next').onclick = () => go(r.expired ? 'freeAgency' : 'tradeRequest');
 };
 SCREENS.tradeRequest = () => {
   const s = screen(`<div class="m-grow" style="display:flex;align-items:center;justify-content:center">
