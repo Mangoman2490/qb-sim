@@ -1,6 +1,6 @@
 // "Pro" football players: four rigged models (assets/models/football-player-pro-<build>.glb) that come with
 // their own 18-bone skeleton and clips: Ready, Idle, Run, Run_Ball, Throw, Catch, Tackle, Tackled, Celebrate,
-// plus (v2) Tackled_Forward, Backpedal, Block, Juke, Stiff_Arm.
+// plus (v2) Tackled_Forward, Backpedal, Block, Juke, Stiff_Arm and (v3) Catch_Run, Catch_Stand.
 // Unlike padded3d.js there is no auto-rigging; we drive the models' own clips.
 // Same player interface as makePaddedPlayer: { root, animate, recolor, throwPose, handPos, celebrate, is3D },
 // plus fallPose(kind, t) because these models fall with real clips instead of tipping the whole body over.
@@ -15,7 +15,9 @@ const SKIN_MAT = /^skin/i;
 const S = 1.1;               // meters to yards (same as the other models; heights are kept as modeled)
 const RUN_MPS = 3.4;         // Run / Run_Ball / Stiff_Arm cover about 3.4 m/s at timeScale 1
 const BACK_MPS = 2.4;        // Backpedal covers about 2.4 m/s at timeScale 1
-const FADE = 0.12;           // crossfade into one-shot clips (falls, juke)
+const FADE = 0.12;
+export const CATCH_T = 0.2;   // Catch_Run / Catch_Stand: hands come together in front of the chest at 0.2 s
+const CATCH_END = 0.85;     // ...and the ball is tucked by about here, back into the run           // crossfade into one-shot clips (falls, juke)
 const RELEASE_T = 0.53;      // the ball leaves the hand this far into the Throw clip
 
 export async function loadProModels(builds = PRO_BUILDS, dir = './assets/models/') {
@@ -128,7 +130,7 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
   const act = {};
   for (const [name, clip] of Object.entries(T.clips)) { const a = mixer.clipAction(clip); a.play(); a.setEffectiveWeight(0); act[name] = a; }
   const LOCO = ['Idle', 'Ready', 'Run', 'Run_Ball', 'Backpedal', 'Block', 'Stiff_Arm'].filter((n) => act[n]);      // looping, blended by weight
-  const SHOT = ['Throw', 'Tackle', 'Tackled', 'Tackled_Forward', 'Celebrate', 'Catch', 'Juke'].filter((n) => act[n]); // posed by time
+  const SHOT = ['Throw', 'Tackle', 'Tackled', 'Tackled_Forward', 'Celebrate', 'Catch', 'Juke', 'Catch_Run', 'Catch_Stand'].filter((n) => act[n]); // posed by time
   for (const n of SHOT) act[n].paused = true;           // posed by time, not played
   for (const n of LOCO) act[n].time = Math.random() * act[n].getClip().duration;
   const w = Object.fromEntries(LOCO.map((n) => [n, n === 'Idle' ? 1 : 0]));
@@ -138,7 +140,8 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
   const HAR = bone('handR');
   let juking = false;
 
-  // mv (optional): { kind: 'back' } backpedal, { kind: 'stiff' } stiff arm, { kind: 'juke', t, dir } (dir +1 = his left)
+  // mv (optional): { kind: 'back' } backpedal, { kind: 'stiff' } stiff arm, { kind: 'juke', t, dir } (dir +1 = his left),
+  // { kind: 'catch', t, run } (clip time; the hands meet the ball at CATCH_T)
   player.animate = (dt, speed, stance = 0, push = false, mv = null) => {
     const run = player.carrying && act.Run_Ball ? 'Run_Ball' : 'Run';
     const t = Object.fromEntries(LOCO.map((n) => [n, 0]));
@@ -161,6 +164,9 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
       juking = true; mirror(mv.dir < 0);
       const d = act.Juke.getClip().duration;
       posed('Juke', mv.t, Math.max(0, Math.min(1, mv.t / FADE, (d - mv.t) / FADE)));
+    } else if (mv && mv.kind === 'catch') {
+      const name = mv.run && act.Catch_Run ? 'Catch_Run' : 'Catch_Stand';
+      if (act[name]) posed(name, mv.t, Math.max(0, Math.min(1, mv.t / 0.1, (CATCH_END - mv.t) / 0.15)));
     } else if (juking) { // back into the stride from the top
       juking = false; mirror(false);
       if (act.Run_Ball) act.Run_Ball.time = 0; if (act.Run) act.Run.time = 0; if (act.Stiff_Arm) act.Stiff_Arm.time = 0;

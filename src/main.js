@@ -5,7 +5,7 @@ import { FORMATION, QB_DEPTH, OL_X, PLAYS, coachCall, routeWaypoints, fourthDown
 import { initAudio, sfx, soundEnabled, setSound, setPaused } from './audio.js';
 import { loadPlayerModels, makePlayer3D, SKIN_TONES } from './players3d.js';
 import { loadPaddedModel, makePaddedPlayer, paddedReady } from './padded3d.js';
-import { loadProModels, makeProPlayer, proReady } from './pro3d.js';
+import { loadProModels, makeProPlayer, proReady, CATCH_T } from './pro3d.js';
 import { ANALYST } from './league/data.js';
 
 // dev: ?noibm works around headless Chrome stalling on ImageBitmap texture decodes (tests only)
@@ -274,7 +274,7 @@ S.drive = newDriveStats();
 function setupPlay() {
   const L = losZ();
   S.cele = null;
-  for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; e.juke = null; e.stiffUntil = 0; e.mvCode = 0; }
+  for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; e.juke = null; e.stiffUntil = 0; e.mvCode = 0; e.catchAt = null; }
   S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0; S.scramble = null;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
@@ -1519,12 +1519,17 @@ function syncMeshes(dt) {
       let code = 0;
       if (S.phase === 'replay') code = e.rpMv || 0;
       else if (!presnap) {
-        if (e.juke && S.t - e.juke.t0 < 0.5) code = (e.juke.dir > 0 ? 10 : 20) + (S.t - e.juke.t0);
+        const BF = S.ballFlight;
+        if (BF && !BF.away && BF.target && recv[BF.target] === e) e.catchAt = BF.t0 + BF.T; // the ball gets to him then
+        const ct = e.catchAt != null ? CATCH_T + (S.t - e.catchAt) : -1;
+        if (ct >= 0 && ct < 0.85) code = (sp > 2 ? 30 : 40) + ct;                    // reach for it, then tuck it away
+        else if (e.juke && S.t - e.juke.t0 < 0.5) code = (e.juke.dir > 0 ? 10 : 20) + (S.t - e.juke.t0);
         else if (e.stiffUntil > S.t) code = 3;
         else if (defs.includes(e) && S.phase === 'live' && !S.carrier && !S.ballFlight && !S.scramble && e.vz < -0.4 && Math.abs(e.vx) < -e.vz * 1.5 && sp < 5.5) code = 2; // DB dropping into coverage
       }
       e.mvCode = code;
-      if (code >= 10) mv = { kind: 'juke', dir: code >= 20 ? -1 : 1, t: code % 10 };
+      if (code >= 30) mv = { kind: 'catch', run: code < 40, t: code % 10 };
+      else if (code >= 10) mv = { kind: 'juke', dir: code >= 20 ? -1 : 1, t: code % 10 };
       else if (code > 2.5 && code < 3.5) mv = { kind: 'stiff' };
       else if (code > 1.5 && code < 2.5) { mv = { kind: 'back' }; e.p.root.rotation.y = Math.atan2(-e.vx, -e.vz); } // backpedal: face back the way he's moving from
     }
@@ -2222,6 +2227,7 @@ if (freezeAt > 0) {
       if (force === 'fwd' || force === 'back') { const f = e.face ?? Math.PI, sg = force === 'fwd' ? 1 : -1; startFall(e, Math.sin(f) * sg, Math.cos(f) * sg, { slide: 1.5 }); }
     }
     if (force && catchI >= 0 && i >= catchI + 6 + Math.round(fat * 60)) break;
+    if (force === 'catch' && S.ballFlight && !S.ballFlight.away && S.t >= S.ballFlight.t0 + S.ballFlight.T - 0.03) { window.__camE = recv[S.ballFlight.target]; window.__camA = parseFloat(fq.get('ca') || '0.6'); break; }
     if (force === 'bp' && i === Math.round(fat * 60)) { window.__camE = defs[+(fq.get('who') || 0)]; window.__camA = parseFloat(fq.get('ca') || '0'); break; }
     if (fq.get('give') && i === 60) { const k = fq.get('give'), r = recv[k]; if (ball.parent === camera) { camera.remove(ball); scene.add(ball); } S.throwQ = null; S.ballFlight = null; S.carrier = { e: r, kind: 'yac', catchZ: r.z, broke: new Set(), label: k }; r.state = 'carry'; ball.userData.carry = r; } // dev: hand the ball to a receiver
     if (throwTo && i === 72) requestThrow(throwTo, new URLSearchParams(location.search).get('lob') !== '0');

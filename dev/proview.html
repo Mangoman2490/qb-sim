@@ -18,6 +18,8 @@ const NEWC = (bb) => [
   [bb + ' stiff arm', bb, (p) => { p.carrying = true; for (let i = 0; i < 12; i++) p.animate(1 / 30, 6.5, 0, false, { kind: 'stiff' }); }],
   [bb + ' juke L .3', bb, (p) => { p.carrying = true; for (let i = 0; i < 6; i++) p.animate(1 / 30, 6.5); for (let i = 0; i <= 9; i++) p.animate(1 / 30, 6.5, 0, false, { kind: 'juke', dir: 1, t: i / 30 }); }],
   [bb + ' juke R .3', bb, (p) => { p.carrying = true; for (let i = 0; i < 6; i++) p.animate(1 / 30, 6.5); for (let i = 0; i <= 9; i++) p.animate(1 / 30, 6.5, 0, false, { kind: 'juke', dir: -1, t: i / 30 }); }],
+  [bb + ' catch run', bb, (p) => { for (let i = 0; i < 6; i++) p.animate(1 / 30, 6.5, 0, false, { kind: 'catch', run: true, t: 0.05 + i * 0.03 }); }],
+  [bb + ' catch stand', bb, (p) => { for (let i = 0; i < 6; i++) p.animate(1 / 30, 0.5, 0, false, { kind: 'catch', run: false, t: 0.05 + i * 0.03 }); }],
   [bb + ' fwd .5', bb, (p) => { p.carrying = true; p.animate(1, 6.5); p.fallPose('fwd', 0.5); }],
   [bb + ' fwd end', bb, (p) => { p.carrying = true; p.animate(1, 6.5); p.fallPose('fwd', 1.19); }],
 ];
@@ -26,7 +28,7 @@ const states = q.has('new') ? (q.get('new') === '1' ? ['qb', 'line', 'skill', 'm
   : [['idle', b, (p) => p.animate(1, 0)], ['stance', b, (p) => p.animate(1, 0, 0.75)], ['run 3.7', b, (p) => p.animate(0.21, 3.74)], ['run ball', b, (p) => { p.carrying = true; p.animate(0.33, 6.5); }],
      ['block', b, (p) => { for (let i = 0; i < 30; i++) p.animate(1 / 30, 0, 0, true); }], ['wind-up', b, (p) => { p.animate(1, 0); p.throwPose(-0.2); }], ['release', b, (p) => { p.animate(1, 0); p.throwPose(0); }],
      ['follow', b, (p) => { p.animate(1, 0); p.throwPose(0.3); }], ['dive', b, (p) => { p.animate(1, 0); p.fallPose('dive', 0.9); }], ['tackled', b, (p) => { p.animate(1, 0); p.fallPose('hit', 1.1); }], ['celebrate', b, (p) => { p.animate(1, 0); p.celebrate('up', 0.5); }]];
-const n = states.length, COLS = Math.min(n, q.has('new') ? 7 : 6), ROWS = Math.ceil(n / COLS), CW = 300, CH = 380;
+const n = states.length, COLS = Math.min(n, q.has('new') ? 9 : 6), ROWS = Math.ceil(n / COLS), CW = 300, CH = 380;
 renderer.setSize(COLS * CW, ROWS * CH); renderer.setScissorTest(true);
 const cols = ['#0b3d91', '#b31b1b', '#0b6e4f', '#f2a900'];
 const cam = new THREE.PerspectiveCamera(32, CW / CH, 0.1, 200);
