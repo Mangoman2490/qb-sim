@@ -5,6 +5,7 @@ import { FORMATION, QB_DEPTH, OL_X, PLAYS, coachCall, routeWaypoints, fourthDown
 import { initAudio, sfx, soundEnabled, setSound, setPaused } from './audio.js';
 import { loadPlayerModels, makePlayer3D, SKIN_TONES } from './players3d.js';
 import { loadPaddedModel, makePaddedPlayer, paddedReady } from './padded3d.js';
+import { ANALYST } from './league/data.js';
 
 // dev: ?noibm works around headless Chrome stalling on ImageBitmap texture decodes (tests only)
 if (/[?&]noibm/.test(location.search)) window.createImageBitmap = undefined;
@@ -616,7 +617,7 @@ function endPlay(res) {
     if (S.ballOn + res.yards >= 100) res.td = true;
     [big, small, card] = resultCall(res);
     if (res.oob && !res.td) small += ' · out of bounds';
-    if (!res.td && !res.oob && Math.random() < Math.max(0.004, 0.014 - (ovrOf(res.label) - 80) * 0.0006) * wxf().fum) { // ball carrier coughs it up
+    if (!S.twoPt && !res.td && !res.oob && Math.random() < Math.max(0.004, 0.014 - (ovrOf(res.label) - 80) * 0.0006) * wxf().fum) { // ball carrier coughs it up
       res.fumble = true; res.lost = Math.random() < 0.5;
       big = 'FUMBLE!'; small = `Coughs it up · ${res.lost ? 'recovered by the defense' : 'you recover'}`;
     }
@@ -646,6 +647,7 @@ function endPlay(res) {
   if ((res.type === 'catch' || res.type === 'run') && !res.oob && !res.td && S.carrier) tackleFx(S.carrier.e);
   if (res.label === 'QB' && !res.oob && !res.td && res.by) { flashHit(); startFall(res.by, S.qb.x - res.by.x, S.qb.z - res.by.z, { toward: true, dur: 0.38, slide: 2.5 }); }
   if (res.type === 'sack') { const q = { x: S.qb.x, z: S.qb.z }; const [d] = nearestOf([...dl, ...defs], q); if (d) startFall(d, q.x - d.x, q.z - d.z, { toward: true, dur: 0.38, slide: 2.5 }); }
+  if (S.twoPt && res.type !== 'delay') { big = res.td ? 'TWO-POINT GOOD' : 'NO GOOD'; small = res.td ? (res.type === 'run' ? 'Pushes it across' : 'Caught in the end zone') : 'Two-point try fails'; card = null; }
   showBanner(big, small); showStatCard(card);
   // crowd energy
   const homeO = !GM || GM.cfg.home;
@@ -669,7 +671,11 @@ function endPlay(res) {
 
 function applyResult() {
   const r = S.result;
-  if (r.td) { S.session.points += 7; return driveOver('Touchdown!', 'Six points, plus the extra point.'); }
+  if (S.twoPt) {
+    if (r.type === 'delay') { S.ballOn += r.yards; S.toGo -= r.yards; S.keepPlay = false; setupPlay(); return; }
+    return finishTwoPt(!!r.td);
+  }
+  if (r.td) { S.session.points += 6; return afterTouchdown(); }
   if (r.type === 'delay') { S.ballOn += r.yards; S.toGo -= r.yards; S.keepPlay = false; return nextSnap(); }
   S.ballOn += r.yards;
   if (r.fumble && r.lost && S.ballOn > 0) return driveOver('Fumble', r.type === 'sack' ? 'Strip sack. Their defense jumps on it.' : 'Lost fumble. Their ball.', { oppStart: Math.max(1, 100 - S.ballOn) });
@@ -761,9 +767,65 @@ function forcedKick() {
   return { call: 'fg', dist: c.dist, made: Math.random() < make };
 }
 
+// ---------------- after a touchdown: kick the extra point or go for two ----------------
+const xpChance = () => ({ clear: 0.94, rain: 0.9, snow: 0.87 })[WX] || 0.94;
+const TWO_GO = new Set([-2, -5, -9, -10, -12, 1, 5, 12]); // the standard late-game chart: score margin after the six
+function analystTake(diff) {
+  const late = GM && (GM.q >= 4 && GM.clock <= GM.Q * 0.6);
+  if (!late) return '';
+  const t = { '-2': 'You HAVE to go for two. Tie the game!', '-1': 'Kick it and tie, or go win it right here? Gutsy call either way.',
+    '1': 'Up one. Two makes it a field goal lead.', '-5': 'Down five. Get two and a field goal ties it.' }[diff];
+  return t ? `${ANALYST.name}: "${t}"` : '';
+}
+function afterTouchdown() {
+  const diff = GM ? myScoreNow() - GM.opp : 0;
+  // walk-off touchdown in overtime, or a game-ending score where the try can't matter: no try
+  if (GM && ((GM.q >= 5 && diff > 0) || (GM.q >= 4 && GM.clock <= 0 && Math.abs(diff) >= 3)))
+    return driveOver('Touchdown!', GM.q >= 5 ? 'Game over. No need for the extra point.' : 'Six points. No need to try the extra point.');
+  S.phase = 'driveover'; hideAlert(); showPresnapUI(false);
+  document.getElementById('driveTitle').textContent = 'Touchdown!';
+  const take = analystTake(diff);
+  document.getElementById('driveSub').textContent = take || 'Six points. Kick the extra point or go for two?';
+  const sc = GM ? `${GM.cfg.me.abbr} ${myScoreNow()} – ${GM.opp} ${GM.cfg.opp.abbr}` : `${S.session.points} pts`;
+  document.getElementById('driveStats').innerHTML = [[sc, 'Score'], [Math.round(xpChance() * 100) + '%', 'Kick makes'], ['2 yds', 'Go for 2']]
+    .map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+  document.getElementById('nextDrive').textContent = 'Kick XP';
+  const alt = document.getElementById('altDrive'); alt.style.display = ''; alt.textContent = 'Go for 2';
+  S.patNext = kickXP;
+  alt.onclick = () => { alt.style.display = 'none'; S.patNext = null; document.getElementById('driveOv').classList.remove('show'); startTwoPt(); };
+  document.getElementById('driveOv').classList.add('show');
+}
+function kickXP() {
+  const made = Math.random() < xpChance();
+  if (made) S.session.points += 1; else sfx.groan();
+  driveOver('Touchdown!', made ? 'Six points, plus the extra point.' : `Extra point is no good${WX !== 'clear' ? ' on the slick field' : ''}!`);
+}
+function startTwoPt() {
+  S.twoPt = { before: { ...S.drive }, ballOn: S.ballOn };
+  S.ballOn = 98; S.down = 1; S.toGo = 2; S.keepPlay = false;
+  if (GM) GM.running = false;
+  setupPlay(); showBanner('TWO-POINT TRY', 'Get it in from the 2'); S.bannerHold = 1.6;
+}
+function finishTwoPt(good) {
+  S.drive = S.twoPt.before; S.twoPt = null;
+  if (good) { S.session.points += 2; S.drive.tpc = (S.drive.tpc || 0) + 1; }
+  driveOver('Touchdown!', good ? 'Six points, and the two-point try is good!' : 'Six points. The two-point try comes up short.');
+}
+// the other team after their touchdown: usually kicks, goes for two off the chart late (and now and then early)
+function oppConversion() {
+  const diff = GM.opp + 6 - GM.my, late = GM.q >= 4 || (GM.q === 3 && GM.clock < GM.Q * 0.3);
+  if ((late && TWO_GO.has(diff)) || Math.random() < 0.04) {
+    const good = Math.random() < 0.48;
+    return { pts: good ? 2 : 0, note: good ? 'Two-point try good' : 'Two-point try failed' };
+  }
+  const made = Math.random() < xpChance();
+  return { pts: made ? 1 : 0, note: made ? '' : 'Extra point missed' };
+}
+
 function driveOver(title, sub, opts = {}) {
   S.phase = 'driveover'; S.session.drives++; hideAlert();
   if (GM) return gameDriveOver(title, sub, opts);
+  document.getElementById('nextDrive').textContent = 'Next drive';
   document.getElementById('driveTitle').textContent = title;
   document.getElementById('driveSub').textContent = `${sub}  Session: ${S.session.points} pts in ${S.session.drives} drive${S.session.drives > 1 ? 's' : ''}.`;
   const d = S.drive;
@@ -877,6 +939,7 @@ function oppYardLabel(y) {
 function finishReturn() {
   if (!S.ret.replayed) { S.ret.replayed = true; if (maybeReplay(finishReturn)) return; }
   const R = S.ret; hideBanner();
+  if (S.twoPt) return finishTwoPt(false);
   if (R.six) return driveOver('Pick six', 'Intercepted and returned for a touchdown.', { pickSix: true });
   const opp = Math.max(1, Math.min(99, Math.round(50 + R.e.z)));
   driveOver('Intercepted', `Returned to ${oppYardLabel(opp)}.`, { oppStart: opp });
@@ -935,7 +998,7 @@ function update(dt) {
     if (S.playClock <= 0) { closeAudible(); endPlay({ type: 'delay' }); }
   }
   // game clock: runs during plays, and between plays after a play that stays in bounds
-  if (GM && GM.clock > 0 && (S.phase === 'live' || S.phase === 'intret' || (S.phase === 'presnap' && GM.running))) {
+  if (GM && GM.clock > 0 && !S.twoPt && (S.phase === 'live' || S.phase === 'intret' || (S.phase === 'presnap' && GM.running))) {
     GM.clock = Math.max(0, GM.clock - dt);
     if (GM.clock <= 0 && S.phase === 'presnap') { closeAudible(); periodExpired(); return; }
   }
@@ -963,7 +1026,7 @@ function recordFrame() {
   S.rec.push(f);
 }
 function isBigPlay() {
-  const r = S.result; if (!r || !S.rec || S.rec.length < 30 || devMode) return false;
+  const r = S.result; if (!r || !S.rec || S.rec.length < 30 || devMode || S.twoPt) return false;
   if (r.type === 'int') return true;
   return !!r.td || ((r.type === 'catch' || r.type === 'run') && r.yards >= 20);
 }
@@ -978,7 +1041,7 @@ function replayCaption() {
 // score right after the play being replayed (drive points are only added to the game score when the drive ends)
 function scoreAfterPlay() {
   if (!GM) return null; const r = S.result;
-  return { my: GM.my + (S.session.points - (GM.ptsSeen || 0)) + (r.td ? 7 : 0), opp: GM.opp + (r.type === 'int' && S.ret && S.ret.six ? 7 : 0), q: GM.q, clock: GM.clock };
+  return { my: GM.my + (S.session.points - (GM.ptsSeen || 0)) + (r.td ? (S.twoPt ? 2 : 6) : 0), opp: GM.opp + (r.type === 'int' && S.ret && S.ret.six ? 7 : 0), q: GM.q, clock: GM.clock };
 }
 function maybeReplay(then) {
   if (!isBigPlay()) return false;
@@ -1591,7 +1654,7 @@ canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointerc
 const ord = ['', '1st', '2nd', '3rd', '4th'];
 function updateTop() {
   const goal = S.ballOn + S.toGo >= 100;
-  document.getElementById('downdist').textContent = `${ord[Math.min(4, S.down)]} & ${goal ? 'Goal' : S.toGo}`;
+  document.getElementById('downdist').textContent = S.twoPt ? '2-Pt Try' : `${ord[Math.min(4, S.down)]} & ${goal ? 'Goal' : S.toGo}`;
   const b = Math.round(S.ballOn);
   document.getElementById('ballon').textContent = b === 50 ? 'MID 50' : b < 50 ? `OWN ${b}` : `OPP ${100 - b}`;
 }
@@ -1724,6 +1787,7 @@ document.getElementById('audibleBtn').onclick = openAudible;
 document.getElementById('audibleCancel').onclick = closeAudible;
 document.getElementById('nextDrive').onclick = () => {
   document.getElementById('driveOv').classList.remove('show');
+  if (S.patNext) { const f = S.patNext; S.patNext = null; document.getElementById('altDrive').style.display = 'none'; return f(); }
   if (GM) { const f = GM.next; GM.next = null; if (f) f(); return; }
   S.ballOn = 25; S.down = 1; S.toGo = 10; S.drive = newDriveStats(); setupPlay();
 };
@@ -1782,7 +1846,7 @@ function startGame(cfg, onEnd) {
   const st = cfg.start || {};
   const Q = Math.round((cfg.qLen || 3) * 60);
   GM = { cfg, onEnd, my: st.myScore || 0, opp: st.oppScore || 0, Q, q: 1, clock: Q, running: false, drive: 0, to: { me: 0, opp: 0 },
-    totals: { cmp: 0, att: 0, pyd: 0, ptd: 0, int: 0, car: 0, ryd: 0, rtd: 0 }, final: false, label: cfg.label || '', next: null,
+    totals: { cmp: 0, att: 0, pyd: 0, ptd: 0, int: 0, car: 0, ryd: 0, rtd: 0, tpc: 0 }, final: false, label: cfg.label || '', next: null,
     firstRecv: Math.random() < 0.5 ? 'me' : 'opp' };
   // story games drop you into the middle of a game
   if (/4th/.test(st.label || '')) GM.q = 4; else if (/3rd/.test(st.label || '')) GM.q = 3;
@@ -1793,7 +1857,7 @@ function startGame(cfg, onEnd) {
   resize();
   dressTeams(cfg.me, cfg.opp, cfg.home);
   WX = cfg.weather || 'clear'; setWeather(WX);
-  S.session = { drives: 0, points: 0 }; S.paused = false; setPaused(false);
+  S.session = { drives: 0, points: 0 }; S.twoPt = null; S.patNext = null; S.paused = false; setPaused(false);
   S.ballOn = 25; S.down = 1; S.toGo = 10; S.drive = newDriveStats();
   document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu');
   ['driveOv', 'settingsOv', 'audibleOv', 'oppOv'].forEach((id) => document.getElementById(id).classList.remove('show'));
@@ -1872,6 +1936,7 @@ function oppPossession(start, note = '') {
   }
   if (cut) { const k = Math.max(0.1, 1 - left / res.time); res.plays = Math.max(1, Math.round(res.plays * k)); res.yds = Math.round(res.yds * k); }
   res.time -= left;
+  if (res.kind === 'td') { const c = oppConversion(); res.pts = 6 + c.pts; if (c.note) note = [note, c.note].filter(Boolean).join(' · '); }
   GM.opp += res.pts;
   showOppOverlay(res, note);
   const rint = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -1902,7 +1967,7 @@ function showOppOverlay(res, note) {
 }
 function gameDriveOver(title, sub, o = {}) {
   const d = S.drive, T = GM.totals;
-  T.cmp += d.comp; T.att += d.att; T.pyd += d.passYds; T.ptd += d.ptd; T.int += d.int; T.car += d.qbCar || 0; T.ryd += d.qbRyd || 0; T.rtd += d.qbRtd || 0;
+  T.cmp += d.comp; T.att += d.att; T.pyd += d.passYds; T.ptd += d.ptd; T.int += d.int; T.car += d.qbCar || 0; T.ryd += d.qbRyd || 0; T.rtd += d.qbRtd || 0; T.tpc = (T.tpc || 0) + (d.tpc || 0);
   const pts = S.session.points - (GM.ptsSeen || 0); GM.ptsSeen = S.session.points; GM.my += pts;
   if (o.pickSix) GM.opp += 7;
   if (o.safety) GM.opp += 2;
@@ -1971,7 +2036,7 @@ function boundary(next) {
 function possession(who, start) {
   updateScoreboard();
   if (who === 'opp') { S.phase = 'driveover'; return oppPossession(start); }
-  S.ballOn = start; S.down = 1; S.toGo = Math.min(10, 100 - start); S.drive = newDriveStats(); GM.running = false;
+  S.ballOn = start; S.down = 1; S.toGo = Math.min(10, 100 - start); S.drive = newDriveStats(); GM.running = false; S.twoPt = null; S.patNext = null;
   setupPlay(); updateScoreboard();
 }
 function simRestOfGame() {
@@ -1995,7 +2060,7 @@ document.getElementById('simRestBtn').onclick = () => { if (GM) simRestOfGame();
 // ---------------- loop ----------------
 const timer = new THREE.Timer(); timer.connect(document);
 setupPlay();
-const devMode = /[?&](test|freeze|presnap|rpthrow|cele)/.test(location.search);
+const devMode = /[?&](test|pattest|freeze|presnap|rpthrow|cele)/.test(location.search);
 if (devMode) { document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu'); }
 renderer.setAnimationLoop(() => {
   timer.update();
@@ -2068,6 +2133,38 @@ if (new URLSearchParams(location.search).has('test')) {
   }
   const pre = document.createElement('pre'); pre.id = 'testout';
   pre.textContent = JSON.stringify(tally) + '\n' + out.join('\n'); document.body.appendChild(pre);
+}
+
+// ?pattest=N: touchdowns followed by kicks and two-point tries, run headlessly
+if (new URLSearchParams(location.search).has('pattest')) {
+  const N = parseInt(new URLSearchParams(location.search).get('pattest')) || 40, t = { kickPts: 0, kicks: 0, two: 0, twoGood: 0, errs: [], twoResults: {} };
+  const step = (n) => { for (let i = 0; i < n; i++) { update(1 / 60); syncMeshes(1 / 60); camera.updateMatrixWorld(); } };
+  for (let i = 0; i < N; i++) {
+    S.session = { drives: 0, points: 0 }; S.drive = newDriveStats(); S.ballOn = 94; S.down = 1; S.toGo = 6; S.twoPt = null;
+    S.drive.ptd = 1; S.drive.passYds = 40; S.result = { type: 'catch', td: true, yards: 6 }; S.phase = 'result';
+    applyResult();
+    const ov = document.getElementById('driveOv'), alt = document.getElementById('altDrive');
+    if (new URLSearchParams(location.search).has('hold')) break;
+    if (!ov.classList.contains('show') || alt.style.display === 'none' || document.getElementById('nextDrive').textContent !== 'Kick XP') { t.errs.push('no choice @' + i); continue; }
+    if (S.session.points !== 6) t.errs.push('pts after TD ' + S.session.points);
+    if (i % 2 === 0) { document.getElementById('nextDrive').click(); t.kicks++; t.kickPts += S.session.points - 6; if (S.phase !== 'driveover') t.errs.push('kick phase ' + S.phase); continue; }
+    alt.click(); t.two++;
+    if (!S.twoPt || S.ballOn !== 98 || S.phase !== 'presnap' || document.getElementById('downdist').textContent !== '2-Pt Try') { t.errs.push('try setup ' + S.ballOn + ' ' + S.phase); continue; }
+    snap(); const play = PLAYS[S.playIdx];
+    step(play.type === 'run' ? 30 : 80);
+    if (play.type === 'run') handoff();
+    else { let best = 'X', bs = -1; for (const [k, r] of Object.entries(recv)) { if (r.state === 'block' || r.state === 'mesh') continue; let sep = 99; for (const d of defs) sep = Math.min(sep, Math.hypot(d.x - r.x, d.z - r.z)); if (sep > bs) { bs = sep; best = k; } } requestThrow(best, false); }
+    let g = 0; while (S.phase !== 'driveover' && g++ < 2400) { step(1); if (S.phase === 'presnap' && S.twoPt) { snap(); } }
+    const k = S.result ? S.result.type + (S.result.td ? '-TD' : '') : S.phase; t.twoResults[k] = (t.twoResults[k] || 0) + 1;
+    if (S.twoPt) t.errs.push('try not cleared ' + S.phase);
+    if (S.session.points === 8) t.twoGood++; else if (S.session.points !== 6) t.errs.push('try pts ' + S.session.points);
+    if (S.drive.ptd !== 1 || S.drive.passYds !== 40) t.errs.push('try stats leaked ptd=' + S.drive.ptd + ' yds=' + S.drive.passYds);
+  }
+  // opponent: late, down 2 after the six -> always goes for two
+  const keep = GM; GM = { opp: 14, my: 22, q: 4, clock: 30, Q: 180 }; let opp2 = 0; for (let i = 0; i < 200; i++) { const c = oppConversion(); if (/Two/.test(c.note)) opp2++; } t.oppDown2GoesFor2 = opp2 + '/200';
+  GM.opp = 3; GM.my = 0; GM.q = 1; GM.clock = 170; opp2 = 0; let xp = 0; for (let i = 0; i < 400; i++) { const c = oppConversion(); if (/Two/.test(c.note)) opp2++; else xp += c.pts; } t.oppEarly = `2pt ${opp2}/400, xp ${xp}/${400 - opp2}`;
+  GM = keep;
+  const pre = document.createElement('pre'); pre.id = 'testout'; pre.textContent = JSON.stringify(t); document.body.appendChild(pre);
 }
 
 // ?freeze=<sec>: snap, simulate that long, then hold the frame (for screenshots)
