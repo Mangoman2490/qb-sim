@@ -643,7 +643,7 @@ function endPlay(res) {
   } else if (res.type === 'delay') { big = 'FLAG'; small = 'Delay of game · 5 yds'; res.yards = -Math.min(5, Math.floor(S.ballOn / 2)); }
   if (res.td) { S.drive.td++; if (res.type === 'catch') S.drive.ptd++; }
   if (res.td && S.carrier) { // the scorer celebrates, teammates join him, the defense pulls up
-    const e = S.carrier.e; const kinds = ['spike', 'jumps', 'spin', 'crowd'];
+    const e = S.carrier.e; const kinds = ['spike', 'spike', 'jumps', 'spin', 'crowd']; // spikes are the most common
     S.cele = { e, t0: S.t, kind: kinds[(Math.random() * kinds.length) | 0], vx: e.vx, vz: e.vz, ball: null };
     S.resultTimer = 4.2;
   }
@@ -1171,7 +1171,7 @@ document.getElementById('rpAgain').onclick = () => { if (S.replay) { S.replay.i 
 
 function simulate(dt) {
   S.t += dt;
-  const t = S.t; const L = losZ(); const live = S.phase === 'live';
+  const t = S.t; const L = losZ(); const live = S.phase === 'live'; const hadResult = !!S.result;
   // QB drop, then jog after the play once the ball is out and heading downfield (so you can see it)
   const jogTo = S.carrier ? S.carrier.e : (S.ballFlight ? { x: S.ballFlight.to.x, z: S.ballFlight.to.z } : null);
   if (!S.qbJog && jogTo && (S.cele || (S.carrier ? L - S.carrier.e.z > 6 : t - S.ballFlight.t0 > 0.6))) S.qbJog = true; // after a TD, jog over to the celebration
@@ -1188,7 +1188,7 @@ function simulate(dt) {
     moveToward(q, S.boot * 11, L + QB_DEPTH + 0.6, 5.2 + QB.mobility * 0.15, dt, 0.4); S.qb.x = q.x; S.qb.z = q.z;
   } else if (!sackedNow && !S.boot) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.6;
   else if (!sackedNow && S.boot && t <= 0.45) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.0;
-  if (S.result) return; // tackled on the scramble
+  if (S.result && !hadResult) return; // tackled on the scramble this frame
   // flea flicker: handoff, pitch back to the QB
   if (S.flea && live) fleaStep(t, L);
 
@@ -1436,7 +1436,8 @@ function simulate(dt) {
   }
   if (ball.userData.carry) {
     const e = ball.userData.carry;
-    if (e.fall) { // ball goes down with the carrier, tucked at his chest
+    if (e.p.pro && e.p.handPos) e.p.handPos(ball.position); // pro models: the ball stays in his right hand (tucked on runs, held up when he celebrates, down with him on a tackle)
+    else if (e.fall) { // ball goes down with the carrier, tucked at his chest
       const F = e.fall, k = Math.min(1, Math.max(0, (S.now - F.t0 - F.delay) / F.dur)), a = F.sign * F.max * k * k;
       ball.position.set(e.x + Math.sin(F.face) * Math.sin(a) * 1.0, Math.max(0.25, 1.25 * Math.cos(a)), e.z + Math.cos(F.face) * Math.sin(a) * 1.0);
     } else if (e.celeSpike !== undefined && e.p.handPos) e.p.handPos(ball.position); // in his hand, about to spike it
