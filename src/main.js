@@ -16,7 +16,7 @@ try { await loadPlayerModels(); } catch (e) { console.warn('player models failed
 // padded player model (auto-rigged onto the same skeleton); 'classic' setting keeps the old mannequin
 // 'pro' (default): rigged pro models with their own clips; 'padded': the older auto-rigged models; 'classic': the mannequin
 const playerStyle = new URLSearchParams(location.search).get('model') || localStorage.getItem('qbsim_model') || 'pro';
-const PRO_USE = ['qb', 'line']; // body types that use a pro model so far (the rest stay padded)
+const PRO_USE = /[?&]pro=all/.test(location.search) ? ['qb', 'line', 'skill', 'mid'] : ['qb', 'line']; // ?pro=all: dev preview of all four // body types that use a pro model so far (the rest stay padded)
 if (use3D && (playerStyle === 'padded' || playerStyle === 'pro')) { try { await loadPaddedModel(); } catch (e) { console.warn('padded model failed, using classic players', e); } }
 if (use3D && playerStyle === 'pro') { try { await loadProModels(PRO_USE); } catch (e) { console.warn('pro models failed, using padded players', e); } }
 document.getElementById('loading')?.remove();
@@ -274,7 +274,7 @@ S.drive = newDriveStats();
 function setupPlay() {
   const L = losZ();
   S.cele = null;
-  for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; }
+  for (const e of REPLAY_ENTS) { e.jumpY = 0; e.celeArm = null; e.celeFace = undefined; e.celeSpike = undefined; e.fall = null; e.p.root.rotation.x = 0; e.blockedUntil = 0; e.shedAt = undefined; e.target = null; e.juke = null; e.stiffUntil = 0; e.mvCode = 0; }
   S.phase = 'presnap'; S.t = 0; S.playClock = 20; S.audibled = false; S.motion = null; S.motionOffer = Math.random() < 0.4 ? (Math.random() < 0.5 ? 'X' : 'Z') : null; S.qbJog = false; S.flea = null; S.boot = 0; S.scramble = null;
   S.throwQ = null; S.ballFlight = null; S.carrier = null; S.handedOff = false; S.result = null;
   S.qb = { x: 0, z: L + QB_DEPTH };
@@ -970,11 +970,19 @@ function fleaStep(t, L) {
 }
 
 // ---------------- ball carrier in the open field (runs and catches) ----------------
+// how a carrier beats a tackle: big backs and tight ends mostly stiff-arm, everyone else mostly jukes away from the tackler
+function breakMove(e, C, d, t) {
+  const big = C.label === 'Y' || C.label === 'RB';
+  if (Math.random() < (big ? 0.6 : 0.3)) { e.stiffUntil = t + 0.6; return; }
+  const f = e.face ?? Math.PI, lx = Math.cos(f), lz = -Math.sin(f); // his left (+X of the model) in world space
+  const dir = (d.x - e.x) * lx + (d.z - e.z) * lz > 0 ? -1 : 1;       // tackler on his left: cut right, and vice versa
+  e.juke = { t0: t, dir, wx: lx * dir, wz: lz * dir };
+}
 function runContact(e, C, t, tacklers, brokeP) {
   let nd = null, ndd = 99;
   for (const d of tacklers) { if (C.broke.has(d) && d.brokeUntil > t) continue; const dd = Math.hypot(d.x - e.x, d.z - e.z); if (dd < ndd) { ndd = dd; nd = d; } }
   if (nd && ndd < 1.1) {
-    if (!C.broke.has(nd) && Math.random() < brokeP) { C.broke.add(nd); nd.brokeUntil = t + 0.6; showBanner('', 'Broken tackle!'); S.bannerHold = 0.8; sfx.hit(0.8); sfx.ooh(); }
+    if (!C.broke.has(nd) && Math.random() < brokeP) { C.broke.add(nd); nd.brokeUntil = t + 0.6; showBanner('', 'Broken tackle!'); S.bannerHold = 0.8; sfx.hit(0.8); sfx.ooh(); breakMove(e, C, nd, t); }
     else { endPlay({ type: C.kind === 'run' ? 'run' : 'catch', z: e.z, label: C.label }); return true; }
   }
   return false;
@@ -987,6 +995,7 @@ function openFieldRun(e, C, t, dt, tacklers, brokeP, speed) {
   tx = Math.max(-HALF_W + 1, Math.min(HALF_W - 1, tx));
   const run = Math.max(0, C.catchZ - e.z); // runners tire the farther they carry it; defenders don't
   steerToward(e, tx, tz, speed * Math.max(0.72, 1 - Math.max(0, run - 5) * 0.012), dt, C.kind === 'yac' ? 3.0 : 5.0);
+  if (e.juke) { const jt = t - e.juke.t0; if (jt > 0.2 && jt < 0.47) { e.x += e.juke.wx * 6 * dt; e.z += e.juke.wz * 6 * dt; } }
   e.x = Math.max(-HALF_W - 0.5, Math.min(HALF_W + 0.5, e.x));
   runContact(e, C, t, tacklers, brokeP);
 }
@@ -1027,7 +1036,7 @@ function recordFrame() {
   if (S.rec.length > 60 * 16) return;
   const f = new Float32Array(REPLAY_ENTS.length * 5 + 4); f.t = S.recT; // real time of this frame
   qbBody.x = S.qb.x; qbBody.z = S.qb.z;
-  REPLAY_ENTS.forEach((e, i) => { const r = e.rec || [0, 0]; f[i * 5] = e.x; f[i * 5 + 1] = e.z; f[i * 5 + 2] = e.engaged ? 1 : 0; f[i * 5 + 3] = r[0]; f[i * 5 + 4] = r[1]; });
+  REPLAY_ENTS.forEach((e, i) => { const r = e.rec || [0, 0]; f[i * 5] = e.x; f[i * 5 + 1] = e.z; f[i * 5 + 2] = e.engaged ? 1 : (e.mvCode || 0); f[i * 5 + 3] = r[0]; f[i * 5 + 4] = r[1]; });
   const n = REPLAY_ENTS.length * 5;
   if (ball.parent === camera) f[n + 3] = 0; else { ball.getWorldPosition(_bp); f[n] = _bp.x; f[n + 1] = _bp.y; f[n + 2] = _bp.z; f[n + 3] = 1; }
   S.rec.push(f);
@@ -1092,7 +1101,7 @@ function stepReplay(dt) {
   const k = R.i, f = rec[k], back = Math.max(0, k - 3), fp0 = rec[back];
   const span = Math.max(1 / 60, f.t - fp0.t);
   REPLAY_ENTS.forEach((e, j) => {
-    e.x = f[j * 5]; e.z = f[j * 5 + 1]; e.engaged = f[j * 5 + 2] > 0.5; e.rpTilt = f[j * 5 + 3]; e.rpFace = f[j * 5 + 4];
+    e.x = f[j * 5]; e.z = f[j * 5 + 1]; e.engaged = f[j * 5 + 2] > 0.5 && f[j * 5 + 2] < 1.5; e.rpMv = f[j * 5 + 2]; e.rpTilt = f[j * 5 + 3]; e.rpFace = f[j * 5 + 4];
     e.vx = (f[j * 5] - fp0[j * 5]) / span; e.vz = (f[j * 5 + 1] - fp0[j * 5 + 1]) / span;
   });
   const n = REPLAY_ENTS.length * 5;
@@ -1486,7 +1495,7 @@ function syncMeshes(dt) {
     }
     let tilt = 0, down = false, fallT = 0;
     if (S.phase === 'replay' && e.rpTilt !== undefined) {
-      tilt = e.rpTilt; if (Math.abs(tilt) > 0.05) { e.p.root.rotation.y = e.rpFace; down = true; fallT = Math.abs(tilt) - 0.06; }
+      tilt = e.rpTilt; if (Math.abs(tilt) > 0.05) { e.p.root.rotation.y = e.rpFace; down = true; fallT = Math.abs(tilt) % 10 - 0.06; }
     } else if (e.fall) {
       const F = e.fall, k = Math.min(1, Math.max(0, (S.now - F.t0 - F.delay) / F.dur));
       if (k > 0) {
@@ -1494,18 +1503,32 @@ function syncMeshes(dt) {
         tilt = F.sign * F.max * (k < 1 ? k * k : 1) - (k >= 1 ? 0 : 0); // speeds up like gravity, then lands
         const slide = (1 - k) * dt; e.x += F.sx * slide; e.z += F.sz * slide; e.vx = e.vz = 0;
         fallT = S.now - F.t0 - F.delay;
-        if (e.p.ownFalls) tilt = (F.dive ? 1 : -1) * (0.06 + fallT); // pro models: record the fall clip's time (sign = dive or hit) for replays
+        if (e.p.ownFalls) tilt = F.dive ? 0.06 + fallT : -((F.sign > 0 ? 10 : 0) + 0.06 + fallT); // pro models: record the fall clip and its time for replays
       }
     }
     if (e.p.ownFalls) { // pro models fall with their own Tackle / Tackled clips instead of tipping over
       e.p.root.rotation.x = 0; e.rec = [tilt, e.p.root.rotation.y];
-      if (down) { e.p.fallPose(tilt > 0 ? 'dive' : 'hit', fallT); continue; }
+      if (down) { e.p.fallPose(tilt > 0 ? 'dive' : tilt <= -10 ? 'fwd' : 'hit', fallT); continue; }
       e.p.carrying = ball.userData.carry === e;
     } else { e.p.root.rotation.x = tilt; e.rec = [tilt, e.p.root.rotation.y]; }
     const lineman = ol.includes(e) || dl.includes(e);
     const stance = presnap ? (lineman ? 0.75 : 0.18) : 0; // linemen crouch; WRs, backs and DBs stand ready
     if (down) { if (e.p.is3D) e.p.animate(dt, 0, 0, !!(e.fall && e.fall.dive)); else animatePlayer(e.p, dt, 0, 0, false); continue; }
-    if (e.p.is3D) e.p.animate(dt, sp, stance, !presnap && e.engaged);
+    let mv = null;
+    if (e.p.pro) {
+      let code = 0;
+      if (S.phase === 'replay') code = e.rpMv || 0;
+      else if (!presnap) {
+        if (e.juke && S.t - e.juke.t0 < 0.5) code = (e.juke.dir > 0 ? 10 : 20) + (S.t - e.juke.t0);
+        else if (e.stiffUntil > S.t) code = 3;
+        else if (defs.includes(e) && S.phase === 'live' && !S.carrier && !S.ballFlight && !S.scramble && e.vz < -0.4 && Math.abs(e.vx) < -e.vz * 1.5 && sp < 5.5) code = 2; // DB dropping into coverage
+      }
+      e.mvCode = code;
+      if (code >= 10) mv = { kind: 'juke', dir: code >= 20 ? -1 : 1, t: code % 10 };
+      else if (code > 2.5 && code < 3.5) mv = { kind: 'stiff' };
+      else if (code > 1.5 && code < 2.5) { mv = { kind: 'back' }; e.p.root.rotation.y = Math.atan2(-e.vx, -e.vz); } // backpedal: face back the way he's moving from
+    }
+    if (e.p.is3D) e.p.animate(dt, sp, stance, !presnap && e.engaged, mv);
     else animatePlayer(e.p, dt, e.engaged ? Math.max(sp, 2.2) : sp, stance, !presnap && e.engaged);
     if (e === qbBody && S.replay && e.p.throwPose) e.p.throwPose(S.replay.throwT ?? 99);
     if (S.cele && S.phase === 'result') { // touchdown celebration arms
@@ -1529,6 +1552,7 @@ function syncMeshes(dt) {
     else if (Math.abs(diff) < 0.6) S.yaw += diff * Math.min(1, dt * 1.1); // light aim assist; you steer
   }
   camera.rotation.set(S.pitch, S.yaw, sacked ? (2.0 - S.resultTimer) * 0.5 : 0);
+  if (window.__camE) { const e = window.__camE, f = e.face ?? 0, a = f + (window.__camA ?? 1.1); camera.position.set(e.x + Math.sin(a) * 4.2, 1.7, e.z + Math.cos(a) * 4.2); camera.lookAt(e.x, 0.9, e.z); }
   if (window.__celeCam) { const e = S.cele.e; camera.position.set(e.x + 3.2, 2.0, e.z + 3.2); camera.lookAt(e.x, 1.2, e.z); }
   if (S.phase === 'replay') {
     const R = S.replay; const L = R.los ?? losZ();
@@ -2188,7 +2212,18 @@ const freezeAt = parseFloat(new URLSearchParams(location.search).get('freeze'));
 if (freezeAt > 0) {
   S.keepPlay = true; S.playIdx = parseInt(new URLSearchParams(location.search).get('play') || '2'); setupPlay(); snap();
   const throwTo = new URLSearchParams(location.search).get('throw');
-  for (let i = 0; i < freezeAt * 60; i++) {
+  const fq = new URLSearchParams(location.search), force = fq.get('force'), fat = parseFloat(fq.get('fat') || '0.3'); let catchI = -1;
+  for (let i = 0; i < (force ? 600 : freezeAt * 60); i++) {
+    if (force && S.carrier && catchI < 0) catchI = i;
+    if (force && catchI >= 0 && i === catchI + 6) { // dev: force a move on the ball carrier, then freeze `fat` seconds later
+      const e = S.carrier.e; window.__camE = e; window.__camA = parseFloat(fq.get('ca') || '1.1');
+      if (force === 'juke' || force === 'jukeR') { const f = e.face ?? Math.PI, lx = Math.cos(f), lz = -Math.sin(f), dir = force === 'juke' ? 1 : -1; e.juke = { t0: S.t, dir, wx: lx * dir, wz: lz * dir }; }
+      if (force === 'stiff') e.stiffUntil = S.t + 9;
+      if (force === 'fwd' || force === 'back') { const f = e.face ?? Math.PI, sg = force === 'fwd' ? 1 : -1; startFall(e, Math.sin(f) * sg, Math.cos(f) * sg, { slide: 1.5 }); }
+    }
+    if (force && catchI >= 0 && i >= catchI + 6 + Math.round(fat * 60)) break;
+    if (force === 'bp' && i === Math.round(fat * 60)) { window.__camE = defs[+(fq.get('who') || 0)]; window.__camA = parseFloat(fq.get('ca') || '0'); break; }
+    if (fq.get('give') && i === 60) { const k = fq.get('give'), r = recv[k]; if (ball.parent === camera) { camera.remove(ball); scene.add(ball); } S.throwQ = null; S.ballFlight = null; S.carrier = { e: r, kind: 'yac', catchZ: r.z, broke: new Set(), label: k }; r.state = 'carry'; ball.userData.carry = r; } // dev: hand the ball to a receiver
     if (throwTo && i === 72) requestThrow(throwTo, new URLSearchParams(location.search).get('lob') !== '0');
     const scrAt = parseFloat(new URLSearchParams(location.search).get('scrat')); if (scrAt && i === Math.round(scrAt * 60)) { S.scrambleAt = 0; startScramble(); S.yaw = 0.5; } // debug: scramble at this time
     update(1 / 60); syncMeshes(1 / 60);

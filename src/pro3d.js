@@ -1,5 +1,6 @@
 // "Pro" football players: four rigged models (assets/models/football-player-pro-<build>.glb) that come with
-// their own 18-bone skeleton and clips: Ready, Idle, Run, Run_Ball, Throw, Catch, Tackle, Tackled, Celebrate.
+// their own 18-bone skeleton and clips: Ready, Idle, Run, Run_Ball, Throw, Catch, Tackle, Tackled, Celebrate,
+// plus (v2) Tackled_Forward, Backpedal, Block, Juke, Stiff_Arm.
 // Unlike padded3d.js there is no auto-rigging; we drive the models' own clips.
 // Same player interface as makePaddedPlayer: { root, animate, recolor, throwPose, handPos, celebrate, is3D },
 // plus fallPose(kind, t) because these models fall with real clips instead of tipping the whole body over.
@@ -12,7 +13,9 @@ export const PRO_BUILDS = ['qb', 'line', 'skill', 'mid'];
 const TPL = {};
 const SKIN_MAT = /^skin/i;
 const S = 1.1;               // meters to yards (same as the other models; heights are kept as modeled)
-const RUN_MPS = 3.4;         // Run / Run_Ball cover about 3.4 m/s at timeScale 1
+const RUN_MPS = 3.4;         // Run / Run_Ball / Stiff_Arm cover about 3.4 m/s at timeScale 1
+const BACK_MPS = 2.4;        // Backpedal covers about 2.4 m/s at timeScale 1
+const FADE = 0.12;           // crossfade into one-shot clips (falls, juke)
 const RELEASE_T = 0.53;      // the ball leaves the hand this far into the Throw clip
 
 export async function loadProModels(builds = PRO_BUILDS, dir = './assets/models/') {
@@ -103,6 +106,9 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
   const numGeo = new THREE.PlaneGeometry(0.15, 0.15);
   const front = new THREE.Mesh(numGeo, nm); front.position.copy(T.numAnchor.front.pos); front.quaternion.copy(T.numAnchor.front.quat); chest.add(front);
   const back = new THREE.Mesh(numGeo, nm); back.position.copy(T.numAnchor.back.pos); back.quaternion.copy(T.numAnchor.back.quat); back.scale.setScalar(1.25); chest.add(back);
+  // mirror the whole body (a juke to his right is the left juke mirrored); numbers flip back so they still read right
+  let mirrored = false;
+  const mirror = (on) => { if (on === mirrored) return; mirrored = on; body.scale.x = on ? -S : S; front.scale.x = on ? -1 : 1; back.scale.x = on ? -1.25 : 1.25; };
   const sh = new THREE.Mesh(shadowGeo, shadowMat); sh.rotation.x = -Math.PI / 2; sh.position.y = 0.01; root.add(sh);
 
   function recolor(c) {
@@ -121,48 +127,45 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
   const mixer = new THREE.AnimationMixer(body);
   const act = {};
   for (const [name, clip] of Object.entries(T.clips)) { const a = mixer.clipAction(clip); a.play(); a.setEffectiveWeight(0); act[name] = a; }
-  const LOCO = ['Idle', 'Ready', 'Run', 'Run_Ball'].filter((n) => act[n]);
-  const SHOT = ['Throw', 'Tackle', 'Tackled', 'Celebrate', 'Catch'].filter((n) => act[n]);
+  const LOCO = ['Idle', 'Ready', 'Run', 'Run_Ball', 'Backpedal', 'Block', 'Stiff_Arm'].filter((n) => act[n]);      // looping, blended by weight
+  const SHOT = ['Throw', 'Tackle', 'Tackled', 'Tackled_Forward', 'Celebrate', 'Catch', 'Juke'].filter((n) => act[n]); // posed by time
   for (const n of SHOT) act[n].paused = true;           // posed by time, not played
   for (const n of LOCO) act[n].time = Math.random() * act[n].getClip().duration;
   const w = Object.fromEntries(LOCO.map((n) => [n, n === 'Idle' ? 1 : 0]));
   if (act.Idle) act.Idle.setEffectiveWeight(1);
   const player = { root, recolor, is3D: true, pro: true, carrying: false, ownFalls: true };
 
-  // arms raised forward (blocking), applied on top of the Ready clip
-  const UAL = bone('upperArmL'), FAL = bone('foreArmL'), HAL = bone('handL'), UAR = bone('upperArmR'), FAR = bone('foreArmR'), HAR = bone('handR');
-  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), qa = new THREE.Quaternion(), qw = new THREE.Quaternion(), qp = new THREE.Quaternion(), qr = new THREE.Quaternion(), q0 = new THREE.Quaternion();
-  const aim = (b, tail, dir, k) => { // dir in the player's frame: x left, y up, z forward
-    root.updateMatrixWorld(true);
-    b.getWorldPosition(v1); tail.getWorldPosition(v2); const cur = v2.sub(v1).normalize();
-    root.getWorldQuaternion(qr); const want = dir.clone().normalize().applyQuaternion(qr);
-    qa.setFromUnitVectors(cur, want); b.getWorldQuaternion(qw); b.parent.getWorldQuaternion(qp);
-    q0.copy(b.quaternion); b.quaternion.copy(qp.invert().multiply(qa.multiply(qw))); b.quaternion.copy(q0.slerp(b.quaternion, k));
-  };
-  let armsUp = 0;
-  const ARM_UA = [new THREE.Vector3(0.25, -0.05, 1), new THREE.Vector3(-0.25, -0.05, 1)];
-  const ARM_FA = [new THREE.Vector3(-0.1, 0.15, 1), new THREE.Vector3(0.1, 0.15, 1)];
-  const blockArms = () => {
-    if (armsUp < 0.02 || !UAL || !UAR) return;
-    aim(UAL, FAL, ARM_UA[0], armsUp); aim(FAL, HAL, ARM_FA[0], armsUp);
-    aim(UAR, FAR, ARM_UA[1], armsUp); aim(FAR, HAR, ARM_FA[1], armsUp);
-  };
+  const HAR = bone('handR');
+  let juking = false;
 
-  player.animate = (dt, speed, stance = 0, push = false) => {
+  // mv (optional): { kind: 'back' } backpedal, { kind: 'stiff' } stiff arm, { kind: 'juke', t, dir } (dir +1 = his left)
+  player.animate = (dt, speed, stance = 0, push = false, mv = null) => {
     const run = player.carrying && act.Run_Ball ? 'Run_Ball' : 'Run';
     const t = Object.fromEntries(LOCO.map((n) => [n, 0]));
-    if (push) t.Ready = 1;                                                    // blocking: Ready + arms forward (no block clip yet)
+    if (push) t[act.Block ? 'Block' : 'Ready'] = 1;                          // blocking
     else if (stance > 0.05 && speed < 0.5) { const k = Math.min(1, stance * 1.4); t.Ready = k; t.Idle = 1 - k; }
+    else if (mv && mv.kind === 'back' && act.Backpedal && speed >= 0.3) t.Backpedal = 1;
     else if (speed < 0.6) t.Idle = 1;
+    else if (mv && mv.kind === 'stiff' && player.carrying && act.Stiff_Arm) t.Stiff_Arm = 1;
     else t[run] = 1;
-    const rate = Math.min(1, dt * 9);
+    const rate = Math.min(1, dt / FADE);
     for (const n of LOCO) { w[n] += ((t[n] || 0) - w[n]) * rate; act[n].setEffectiveWeight(w[n]); }
     for (const n of SHOT) act[n].setEffectiveWeight(0);
     const ts = Math.max(0.5, Math.min(1.8, speed / (RUN_MPS * S)));      // feet match the ground (speed is in yards/s, the model is scaled by S)
-    if (act.Run) act.Run.timeScale = ts; if (act.Run_Ball) act.Run_Ball.timeScale = ts;
+    for (const n of ['Run', 'Run_Ball', 'Stiff_Arm']) if (act[n]) act[n].timeScale = ts;
+    if (act.Stiff_Arm && act.Run_Ball) act.Stiff_Arm.time = act.Run_Ball.time; // in step with Run_Ball, so the crossfade lines up
+    if (act.Backpedal) act.Backpedal.timeScale = Math.max(0.5, Math.min(1.8, speed / (BACK_MPS * S)));
     mixer.update(dt);
-    armsUp += ((push ? 1 : 0) - armsUp) * rate;
-    blockArms();
+    // juke: a one-shot on top of the run (0.5 s), mirrored for a cut to his right
+    if (mv && mv.kind === 'juke' && act.Juke) {
+      juking = true; mirror(mv.dir < 0);
+      const d = act.Juke.getClip().duration;
+      posed('Juke', mv.t, Math.max(0, Math.min(1, mv.t / FADE, (d - mv.t) / FADE)));
+    } else if (juking) { // back into the stride from the top
+      juking = false; mirror(false);
+      if (act.Run_Ball) act.Run_Ball.time = 0; if (act.Run) act.Run.time = 0; if (act.Stiff_Arm) act.Stiff_Arm.time = 0;
+      mixer.update(0);
+    }
   };
   // pose one clip at a given time on top of whatever animate() just did (weight k)
   const posed = (name, time, k = 1) => {
@@ -172,8 +175,13 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
     a.time = Math.max(0, Math.min(a.getClip().duration - 1e-3, time));
     mixer.update(0);
   };
-  // falls: 'dive' (a defender's dive tackle) or 'hit' (the player who gets tackled); t = seconds since the fall began
-  player.fallPose = (kind, t) => { armsUp = 0; posed(kind === 'dive' ? 'Tackle' : 'Tackled', t); };
+  // falls: 'dive' (a defender's dive tackle), 'hit' or 'fwd' (the player who gets tackled); t = seconds since the fall began
+  // 'fwd' = hit from behind, ends face down (Tackled_Forward); 'hit' = hit from the front, onto his back (Tackled)
+  player.fallPose = (kind, t) => {
+    if (juking) { juking = false; mirror(false); }
+    const name = kind === 'dive' ? 'Tackle' : kind === 'fwd' && act.Tackled_Forward ? 'Tackled_Forward' : 'Tackled';
+    posed(name, t, Math.min(1, Math.max(0, t) / FADE + 0.15));
+  };
   // throw: t = seconds relative to the release (the game turns the whole body to aim)
   player.throwPose = (t) => {
     if (t < -0.6 || t > 0.6 || !act.Throw) return;
