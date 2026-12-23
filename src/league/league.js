@@ -1,7 +1,7 @@
 // League engine: teams, players, schedule, game sim, standings, stats, playoffs,
 // MVP race, weekly news, story moments, QB progression, contracts and saves.
 import { stadiumFor } from '../stadiums.js';
-import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, FIRST, LAST, ANALYST, STAR_POS } from './data.js';
+import { TEAMS, COLLEGES, ARCHETYPES, QB_ATTRS, ATTR_MAX, FIRST, LAST, ANALYST, STAR_POS, rb2Share } from './data.js';
 import { REAL_ROSTERS } from './rosters.js';
 import { DRAFT_2027, DRAFT_SCHOOLS } from './prospects.js';
 
@@ -238,7 +238,8 @@ export function gameLog(L, pid) {
 
 // Fill stat lines for one team's offense and the other team's defense.
 function boxScore(L, offId, defId, pts, userLine = null) {
-  const qb = activeAt(L, offId, 'QB'), rb = activeAt(L, offId, 'RB');
+  const qb = activeAt(L, offId, 'QB'), rb = activeAt(L, offId, 'RB'), rb2 = rb && activeAt(L, offId, 'RB', 1);
+  const s2 = rb2 ? rb2Share(rb.rating, rb2.rating) : 0; // RB2's share of the backfield
   const wr1 = activeAt(L, offId, 'WR', 0), wr2 = activeAt(L, offId, 'WR', 1), te = activeAt(L, offId, 'TE');
   const tds = Math.floor(pts / 7);
   let ptd = 0, rtd = 0; for (let i = 0; i < tds; i++) (R() < 0.62 ? ptd++ : rtd++);
@@ -254,16 +255,20 @@ function boxScore(L, offId, defId, pts, userLine = null) {
   if (qb) { add(qb, 'gp', 1); for (const k of ['cmp', 'att', 'pyd', 'ptd', 'int', 'car', 'ryd', 'rtd']) add(qb, k, line[k] || 0); }
   if (rb) {
     const car = Math.max(8, Math.round(18 + gauss() * 4));
-    add(rb, 'gp', 1); add(rb, 'car', car); add(rb, 'ryd', Math.round(car * (4.2 + (rb.rating - 76) * 0.035 + gauss() * 1.0)));
-    add(rb, 'rtd', Math.max(0, rtd - (line.rtd || 0)));
+    const car2 = !rb2 ? 0 : s2 < 0.1 ? rint(1, 3) : Math.round(car * s2); // a bell cow's backup still spells him a few snaps
+    const ypc = (p) => 4.2 + (p.rating - 76) * 0.035 + gauss() * 1.0;
+    let rtdLeft = Math.max(0, rtd - (line.rtd || 0)), rtd2 = 0;
+    for (let i = 0; i < rtdLeft; i++) if (rb2 && R() < s2) rtd2++;
+    add(rb, 'gp', 1); add(rb, 'car', car - car2); add(rb, 'ryd', Math.round((car - car2) * ypc(rb))); add(rb, 'rtd', rtdLeft - rtd2);
+    if (rb2) { add(rb2, 'gp', 1); add(rb2, 'car', car2); add(rb2, 'ryd', Math.round(car2 * ypc(rb2))); add(rb2, 'rtd', rtd2); }
   }
   // spread completions/yards/TDs over receivers
-  const targets = [[wr1, 0.3], [wr2, 0.21], [te, 0.17], [rb, 0.1]].filter(([p]) => p);
+  const targets = [[wr1, 0.3], [wr2, 0.21], [te, 0.17], [rb, 0.1 * (1 - s2)], [rb2, 0.1 * s2]].filter(([p, sh]) => p && sh > 0);
   let ptdLeft = line.ptd;
   for (const [p, share] of targets) {
     const w = share * (0.8 + (p.rating - 70) * 0.012) * (0.75 + R() * 0.5);
     const rec = Math.round(line.cmp * w), yds = Math.round(line.pyd * w * (p.pos === 'RB' ? 0.6 : 1.05));
-    if (p !== rb) add(p, 'gp', 1);
+    if (p !== rb && p !== rb2) add(p, 'gp', 1);
     add(p, 'rec', rec); add(p, 'yds', yds);
   }
   while (ptdLeft-- > 0) { const r = R(); let acc = 0; for (const [p, s] of targets) { acc += s / 0.78; if (r < acc) { add(p, 'rectd', 1); break; } } }
@@ -360,7 +365,7 @@ function offenseNames(L, id) {
   const nm = (p) => p && { first: p.first, last: p.last, pos: p.pos, rating: p.rating };
   const wr = teamStars(L, id).filter((p) => p.pos === 'WR' && !p.inj).sort((a, b) => b.rating - a.rating);
   if (!t.slot) t.slot = { first: pick(FIRST), last: pick(LAST), pos: 'WR', rating: 72 + rint(0, 8) };
-  return { X: nm(wr[0]), Z: nm(wr[1]), Y: nm(activeAt(L, id, 'TE')), RB: nm(activeAt(L, id, 'RB')), H: t.slot };
+  return { X: nm(wr[0]), Z: nm(wr[1]), Y: nm(activeAt(L, id, 'TE')), RB: nm(activeAt(L, id, 'RB')), RB2: nm(activeAt(L, id, 'RB', 1)), H: t.slot };
 }
 // res = { myScore, oppScore, line: {cmp, att, pyd, ptd, int, car, ryd, rtd} }
 export function finishUserGame(L, res) {

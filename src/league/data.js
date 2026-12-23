@@ -84,3 +84,7 @@ export const LAST = ['Carter', 'Brooks', 'Hollis', 'Mercer', 'Banks', 'Whitfield
 export const ANALYST = { name: 'Rex Blarney', show: 'Hot Take Tonight' };
 
 export const STAR_POS = ['QB', 'RB', 'WR', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S'];
+
+// RB committee: share of snaps for the RB2, from the rating gap. A much better RB1 is the bell cow (RB2 gets a handful of snaps);
+// a close pair splits it about evenly.
+export function rb2Share(r1, r2) { const gap = (r1 || 0) - (r2 || 0); return gap >= 8 ? 0.06 : gap >= 4 ? 0.3 : 0.5; }
