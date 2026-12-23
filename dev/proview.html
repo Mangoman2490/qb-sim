@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#222;color:#fff;font:12px sans-serif} #out{display:block} pre{white-space:pre-wrap}</style>
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/addons/" } }</script></head>
+<body><img id="out"><pre id="testout">loading</pre>
+<script type="module">
+// Dev viewer: one pro model in a row of states. ?b=qb|line|skill|mid  &side=1 for a side view  &all=1 for all four builds idle+run
+import * as THREE from 'three';
+import { loadProModels, makeProPlayer, proInfo } from '../src/pro3d.js';
+const q = new URLSearchParams(location.search);
+const b = q.get('b') || 'qb', side = q.has('side');
+await loadProModels(q.has('all') ? ['qb', 'line', 'skill', 'mid'] : [b], '../assets/models/');
+const W = 1400, H = 520;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); renderer.setSize(W, H);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x6f9a5a);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x446633, 1.6)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 8, 6); scene.add(sun);
+const states = q.has('all')
+  ? ['qb', 'line', 'skill', 'mid'].flatMap((bb) => [[bb + ' idle', bb, (p) => p.animate(1, 0)], [bb + ' run', bb, (p) => { p.animate(0.3, 6.5); }]])
+  : [['idle', b, (p) => p.animate(1, 0)], ['stance', b, (p) => p.animate(1, 0, 0.75)], ['run 3.7', b, (p) => p.animate(0.21, 3.74)], ['run ball', b, (p) => { p.carrying = true; p.animate(0.33, 6.5); }],
+     ['block', b, (p) => { for (let i = 0; i < 30; i++) p.animate(1 / 30, 0, 0, true); }], ['wind-up', b, (p) => { p.animate(1, 0); p.throwPose(-0.2); }], ['release', b, (p) => { p.animate(1, 0); p.throwPose(0); }],
+     ['follow', b, (p) => { p.animate(1, 0); p.throwPose(0.3); }], ['dive', b, (p) => { p.animate(1, 0); p.fallPose('dive', 0.9); }], ['tackled', b, (p) => { p.animate(1, 0); p.fallPose('hit', 1.1); }], ['celebrate', b, (p) => { p.animate(1, 0); p.celebrate('up', 0.5); }]];
+const n = states.length, COLS = Math.min(n, 6), ROWS = Math.ceil(n / COLS), CW = 300, CH = 380;
+renderer.setSize(COLS * CW, ROWS * CH); renderer.setScissorTest(true);
+const cols = ['#0b3d91', '#b31b1b', '#0b6e4f', '#f2a900'];
+const cam = new THREE.PerspectiveCamera(32, CW / CH, 0.1, 200);
+states.forEach(([label, bb, fn], i) => {
+  for (const o of [...scene.children]) if (o.userData.p) scene.remove(o);
+  const p = makeProPlayer({ jersey: cols[i % 4], pants: '#e8e8e8', helmet: cols[i % 4], stripe: '#ffffff', num: 7 + i, build: bb });
+  p.root.userData.p = 1; p.root.rotation.y = side ? Math.PI / 2 : 0.45; scene.add(p.root); fn(p);
+  if (/release/.test(label)) { const s = new THREE.Mesh(new THREE.SphereGeometry(0.07), new THREE.MeshBasicMaterial({ color: 0xff00ff })); s.userData.p = 1; p.handPos(s.position); scene.add(s); }
+  const box = new THREE.Box3().setFromObject(p.root); const c = box.getCenter(new THREE.Vector3());
+  cam.position.set(c.x, 1.3, c.z + 6.2); cam.lookAt(c.x, 1.0, c.z);
+  const x = (i % COLS) * CW, y = (ROWS - 1 - Math.floor(i / COLS)) * CH;
+  renderer.setViewport(x, y, CW, CH); renderer.setScissor(x, y, CW, CH); renderer.render(scene, cam);
+});
+document.getElementById('out').src = renderer.domElement.toDataURL();
+document.getElementById('testout').textContent = states.map((s) => s[0]).join(' | ') + '\n' + JSON.stringify(proInfo());
+</script></body></html>

@@ -5,6 +5,7 @@ import { FORMATION, QB_DEPTH, OL_X, PLAYS, coachCall, routeWaypoints, fourthDown
 import { initAudio, sfx, soundEnabled, setSound, setPaused } from './audio.js';
 import { loadPlayerModels, makePlayer3D, SKIN_TONES } from './players3d.js';
 import { loadPaddedModel, makePaddedPlayer, paddedReady } from './padded3d.js';
+import { loadProModels, makeProPlayer, proReady } from './pro3d.js';
 
 // dev: ?noibm works around headless Chrome stalling on ImageBitmap texture decodes (tests only)
 if (/[?&]noibm/.test(location.search)) window.createImageBitmap = undefined;
@@ -12,8 +13,11 @@ if (/[?&]noibm/.test(location.search)) window.createImageBitmap = undefined;
 let use3D = true;
 try { await loadPlayerModels(); } catch (e) { console.warn('player models failed, using simple players', e); use3D = false; }
 // padded player model (auto-rigged onto the same skeleton); 'classic' setting keeps the old mannequin
-const playerStyle = new URLSearchParams(location.search).get('model') || localStorage.getItem('qbsim_model') || 'padded';
-if (use3D && playerStyle === 'padded') { try { await loadPaddedModel(); } catch (e) { console.warn('padded model failed, using classic players', e); } }
+// 'pro' (default): rigged pro models with their own clips; 'padded': the older auto-rigged models; 'classic': the mannequin
+const playerStyle = new URLSearchParams(location.search).get('model') || localStorage.getItem('qbsim_model') || 'pro';
+const PRO_USE = ['qb']; // body types that use a pro model so far (the rest stay padded)
+if (use3D && (playerStyle === 'padded' || playerStyle === 'pro')) { try { await loadPaddedModel(); } catch (e) { console.warn('padded model failed, using classic players', e); } }
+if (use3D && playerStyle === 'pro') { try { await loadProModels(PRO_USE); } catch (e) { console.warn('pro models failed, using padded players', e); } }
 document.getElementById('loading')?.remove();
 
 // each player's skin tone is picked once at random, then remembered
@@ -87,7 +91,9 @@ window.addEventListener('resize', resize); resize();
 // ---------------- entities ----------------
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 function spawn(team, num, big = false, build = big ? 'line' : 'skill') {
-  const p = use3D && paddedReady()
+  const p = use3D && playerStyle === 'pro' && PRO_USE.includes(build) && proReady(build)
+    ? makeProPlayer({ jersey: hex(team.jersey), pants: hex(team.pants), helmet: hex(team.helmet), stripe: hex(team.stripe), num, build, skin: skinFor(team.key + num) })
+    : use3D && paddedReady()
     ? makePaddedPlayer({ jersey: hex(team.jersey), pants: hex(team.pants), helmet: hex(team.helmet), stripe: hex(team.stripe), num, build, skin: skinFor(team.key + num) })
     : use3D
     ? makePlayer3D({ jersey: hex(team.jersey), pants: hex(team.pants), helmet: hex(team.helmet), stripe: hex(team.stripe), num, build, skin: skinFor(team.key + num) })
@@ -153,8 +159,9 @@ function pickDefense() {
 }
 
 // the QB's own body: you never see it in first person, only in replays
-const qbBody = { p: spawn(OFF, 7, false, 'skill'), x: 0, z: 0, vx: 0, vz: 0 };
+const qbBody = { p: spawn(OFF, 7, false, 'qb'), x: 0, z: 0, vx: 0, vz: 0 };
 qbBody.p.root.visible = false;
+window.__qbModel = qbBody.p.pro ? 'pro' : 'old'; // dev: which model the QB uses
 const REPLAY_ENTS = [...Object.values(recv), ...ol, ...dl, ...defs, qbBody];
 for (const e of REPLAY_ENTS) e.p.root.rotation.order = 'YXZ'; // so a body can tip over after it turns
 
@@ -1414,19 +1421,24 @@ function syncMeshes(dt) {
       const th = S.throwRec, rt = S.replay.throwT ?? 99;
       e.p.root.rotation.y = th && rt > -0.7 && rt < 0.45 ? Math.atan2(th.x - e.x, th.z - e.z) : e.vz < -1 ? face : Math.PI;
     }
-    let tilt = 0, down = false;
+    let tilt = 0, down = false, fallT = 0;
     if (S.phase === 'replay' && e.rpTilt !== undefined) {
-      tilt = e.rpTilt; if (Math.abs(tilt) > 0.05) { e.p.root.rotation.y = e.rpFace; down = true; }
+      tilt = e.rpTilt; if (Math.abs(tilt) > 0.05) { e.p.root.rotation.y = e.rpFace; down = true; fallT = Math.abs(tilt) - 0.06; }
     } else if (e.fall) {
       const F = e.fall, k = Math.min(1, Math.max(0, (S.now - F.t0 - F.delay) / F.dur));
       if (k > 0) {
         down = true; e.p.root.rotation.y = F.face;
         tilt = F.sign * F.max * (k < 1 ? k * k : 1) - (k >= 1 ? 0 : 0); // speeds up like gravity, then lands
         const slide = (1 - k) * dt; e.x += F.sx * slide; e.z += F.sz * slide; e.vx = e.vz = 0;
+        fallT = S.now - F.t0 - F.delay;
+        if (e.p.ownFalls) tilt = (F.dive ? 1 : -1) * (0.06 + fallT); // pro models: record the fall clip's time (sign = dive or hit) for replays
       }
     }
-    e.p.root.rotation.x = tilt;
-    e.rec = [tilt, e.p.root.rotation.y];
+    if (e.p.ownFalls) { // pro models fall with their own Tackle / Tackled clips instead of tipping over
+      e.p.root.rotation.x = 0; e.rec = [tilt, e.p.root.rotation.y];
+      if (down) { e.p.fallPose(tilt > 0 ? 'dive' : 'hit', fallT); continue; }
+      e.p.carrying = ball.userData.carry === e;
+    } else { e.p.root.rotation.x = tilt; e.rec = [tilt, e.p.root.rotation.y]; }
     const lineman = ol.includes(e) || dl.includes(e);
     const stance = presnap ? (lineman ? 0.75 : 0.18) : 0; // linemen crouch; WRs, backs and DBs stand ready
     if (down) { if (e.p.is3D) e.p.animate(dt, 0, 0, !!(e.fall && e.fall.dive)); else animatePlayer(e.p, dt, 0, 0, false); continue; }
@@ -1745,6 +1757,10 @@ function pauseGame() {
   document.getElementById('soundBtn').textContent = soundEnabled() ? 'Sound: On' : 'Sound: Off'; S.paused = true; document.getElementById('simRestBtn').style.display = GM ? '' : 'none'; document.getElementById('settingsOv').classList.add('show'); }
 function resumeGame() { setPaused(false); S.paused = false; document.getElementById('settingsOv').classList.remove('show'); }
 document.getElementById('gear').onclick = pauseGame;
+// player models: New (pro rigged models) / Old (padded). Needs a reload because models load at startup.
+const modelBtn = document.getElementById('modelBtn');
+modelBtn.textContent = playerStyle === 'pro' ? 'Players: New' : playerStyle === 'padded' ? 'Players: Old' : 'Players: Classic';
+modelBtn.onclick = () => { localStorage.setItem('qbsim_model', playerStyle === 'pro' ? 'padded' : 'pro'); location.reload(); };
 const gfxBtn = document.getElementById('gfxBtn');
 const paintGfx = () => { gfxBtn.textContent = gfx === 'high' ? 'Graphics: High' : 'Graphics: Low'; };
 gfxBtn.onclick = () => {
