@@ -15,7 +15,7 @@ try { await loadPlayerModels(); } catch (e) { console.warn('player models failed
 // padded player model (auto-rigged onto the same skeleton); 'classic' setting keeps the old mannequin
 // 'pro' (default): rigged pro models with their own clips; 'padded': the older auto-rigged models; 'classic': the mannequin
 const playerStyle = new URLSearchParams(location.search).get('model') || localStorage.getItem('qbsim_model') || 'pro';
-const PRO_USE = ['qb']; // body types that use a pro model so far (the rest stay padded)
+const PRO_USE = ['qb', 'line']; // body types that use a pro model so far (the rest stay padded)
 if (use3D && (playerStyle === 'padded' || playerStyle === 'pro')) { try { await loadPaddedModel(); } catch (e) { console.warn('padded model failed, using classic players', e); } }
 if (use3D && playerStyle === 'pro') { try { await loadProModels(PRO_USE); } catch (e) { console.warn('pro models failed, using padded players', e); } }
 document.getElementById('loading')?.remove();
