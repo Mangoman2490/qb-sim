@@ -373,7 +373,7 @@ export function finishUserGame(L, res) {
   const story = currentStory(L);
   let storyOk = false;
   if (story) { storyOk = checkChallenge(story.challenge, res, won); story.done = true; story.success = storyOk; if (story.kind === 'injury' || story.kind === 'benching') { L.user.starter = true; const old = starterQB(L, me, true); if (old) { old.backup = true; if (story.kind === 'injury') old.inj = rint(3, 7); } } }
-  const xp = Math.round(userLine.cmp * 2 + userLine.pyd * 0.1 + userLine.ptd * 12 - userLine.int * 6 + (won ? 25 : 0) + (storyOk ? 40 : 0) + (userLine.ryd || 0) * 0.1);
+  const xp = Math.round(userLine.cmp * 2 + userLine.pyd * 0.1 + userLine.ptd * 12 - userLine.int * 6 + (won ? 25 : 0) + (storyOk ? 40 : 0) + (userLine.ryd || 0) * 0.1 + (userLine.tpc || 0) * 5);
   const lv = gainXP(L, Math.max(5, xp));
   userRecap(L, g, res, won, story, storyOk);
   const pr = passerRating(userLine);
