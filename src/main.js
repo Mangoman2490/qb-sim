@@ -1521,18 +1521,24 @@ function syncMeshes(dt) {
     let mv = null;
     if (e.p.pro) {
       let code = 0;
+      const threePt = lineman || e === recv.Y; // linemen and the tight end get down in a 3-point stance; WRs and backs stand in a 2-point
       if (S.phase === 'replay') code = e.rpMv || 0;
-      else if (!presnap) {
+      else if (presnap) code = threePt ? 4 : (recv.X === e || recv.Z === e || recv.H === e) ? 5 : 0;
+      else {
         const BF = S.ballFlight;
         if (BF && !BF.away && BF.target && recv[BF.target] === e) e.catchAt = BF.t0 + BF.T; // the ball gets to him then
         const ct = e.catchAt != null ? CATCH_T + (S.t - e.catchAt) : -1;
         if (ct >= 0 && ct < 0.85) code = (sp > 2 ? 30 : 40) + ct;                    // reach for it, then tuck it away
+        else if (threePt && S.t < 0.35 && S.phase === 'live') code = 50 + S.t;   // bursting out of the stance
         else if (e.juke && S.t - e.juke.t0 < 0.5) code = (e.juke.dir > 0 ? 10 : 20) + (S.t - e.juke.t0);
         else if (e.stiffUntil > S.t) code = 3;
         else if (defs.includes(e) && S.phase === 'live' && !S.carrier && !S.ballFlight && !S.scramble && e.vz < -0.4 && Math.abs(e.vx) < -e.vz * 1.5 && sp < 5.5) code = 2; // DB dropping into coverage
       }
       e.mvCode = code;
-      if (code >= 30) mv = { kind: 'catch', run: code < 40, t: code % 10 };
+      if (code >= 50) mv = { kind: 'out', t: code % 10 };
+      else if (code >= 30) mv = { kind: 'catch', run: code < 40, t: code % 10 };
+      else if (code > 3.5 && code < 4.5) mv = { kind: 's3' };
+      else if (code > 4.5 && code < 5.5) mv = { kind: 's2' };
       else if (code >= 10) mv = { kind: 'juke', dir: code >= 20 ? -1 : 1, t: code % 10 };
       else if (code > 2.5 && code < 3.5) mv = { kind: 'stiff' };
       else if (code > 1.5 && code < 2.5) { mv = { kind: 'back' }; e.p.root.rotation.y = Math.atan2(-e.vx, -e.vz); } // backpedal: face back the way he's moving from
@@ -2111,6 +2117,7 @@ const timer = new THREE.Timer(); timer.connect(document);
 setupPlay();
 const devMode = /[?&](test|pattest|freeze|presnap|rpthrow|cele)/.test(location.search);
 if (devMode) { document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu'); }
+if (devMode && new URLSearchParams(location.search).get('camx')) { window.__camE = recv[new URLSearchParams(location.search).get('camx')] || ol[2]; window.__camA = parseFloat(new URLSearchParams(location.search).get('ca') || '1.4'); } // dev: look at one player
 renderer.setAnimationLoop(() => {
   timer.update();
   if (!document.body.classList.contains('mode-game')) return; // menus showing: don't burn battery on 3D
@@ -2238,6 +2245,7 @@ if (freezeAt > 0) {
     const scrAt = parseFloat(new URLSearchParams(location.search).get('scrat')); if (scrAt && i === Math.round(scrAt * 60)) { S.scrambleAt = 0; startScramble(); S.yaw = 0.5; } // debug: scramble at this time
     update(1 / 60); syncMeshes(1 / 60);
   }
+  if (fq.get('camx')) { window.__camE = recv[fq.get('camx')]; window.__camA = parseFloat(fq.get('ca') || '1.4'); } // dev: look at one receiver
   S.phase = 'frozen';
   updateArms(1); updateArms(1);
   if (new URLSearchParams(location.search).has('probe')) {
