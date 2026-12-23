@@ -31,7 +31,10 @@ const DIFF = {
   legend: { name: 'Legend',  react: 0.3,  defSpeed: 1.0,  sack: 3.1, cushion: 3.8, runAdj: -1.4, ballReact: 0.08, blitz: 0.32, blitzAdj: -0.3 },
 };
 // QB ratings on a 1–10 scale (career upgrades will raise these)
-const QB = { arm: 3, accuracy: 3, release: 3, vision: 3, mobility: 3, knowledge: 4 };
+const QB = { arm: 3, accuracy: 3, release: 3, vision: 3, mobility: 3, knowledge: 4, stamina: 3 };
+// Stamina: the arm wears down as the game goes on (slower release, wobblier throws). High Stamina holds it off.
+const staminaResist = () => (QB.stamina - 1) / 9 * 0.9;                       // 0.1 at Stamina 2 ... 0.9 at 10
+const fatigue = () => GM && GM.Q ? Math.min(1, ((GM.q - 1) + (1 - GM.clock / GM.Q)) / 4) * (1 - staminaResist()) : 0;
 const G = 10.7; // gravity, yd/s²
 const OFF = { key: 'CAR', jersey: 0x0f7c8c, pants: 0xeeeeee, helmet: 0xf4f4f4, stripe: 0x0f7c8c };
 const DEF = { key: 'OPP', jersey: 0x8b1e2d, pants: 0xf0e6d0, helmet: 0xc9a227, stripe: 0x8b1e2d };
@@ -303,6 +306,7 @@ function setupPlay() {
   document.getElementById('playname').textContent = PLAYS[S.playIdx].name;
   showPresnapUI(true);
   updateTop();
+  if (GM && GM.q >= 4 && !GM.tiredTold && fatigue() > 0.6) { GM.tiredTold = true; showBanner('', 'Your arm is getting heavy · Stamina helps'); S.bannerHold = 2.2; }
   if (GM && !GM.cfg.home && S.down >= 3) crowdHype(0.7); // the home crowd gets loud on your 3rd downs
 }
 
@@ -459,7 +463,7 @@ function requestThrow(label, lob) {
   const play = PLAYS[S.playIdx];
   if (label === 'RB' && play.type === 'run' && r.state === 'mesh') { handoff(); return; }
   void play;
-  S.throwQ = { label, lob, t0: S.t, at: S.t + (0.42 - QB.release * 0.025) };
+  S.throwQ = { label, lob, t0: S.t, at: S.t + (0.42 - QB.release * 0.025) + fatigue() * 0.12 }; // a tired arm is slower
 }
 
 function requestThrowAway() {
@@ -496,7 +500,7 @@ function launchBall() {
   let dx = P.x - from.x, dz = P.z - from.z; let d = Math.hypot(dx, dz);
   let short = false;
   if (d > maxD) { dx *= maxD / d; dz *= maxD / d; d = maxD; short = true; T = d / speed; }
-  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : S.scramble ? 1.2 : 1) * wxf().acc; // on the run; weather makes it wobble
+  const sigma = (0.25 + d * 0.028) * (1.5 - QB.accuracy * 0.08) * (lob ? 1.25 : 1) * (S.boot ? 1.15 : S.scramble ? 1.2 : 1) * wxf().acc * (1 + fatigue() * 0.12); // on the run; weather makes it wobble
   const gx = gauss() * sigma, gz = gauss() * sigma;
   const to = new THREE.Vector3(from.x + dx + gx, 1.4, from.z + dz + gz);
   S.throwRec = { t: S.recT || 0, x: to.x, z: to.z };

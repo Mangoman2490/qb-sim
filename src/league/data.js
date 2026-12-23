@@ -73,7 +73,7 @@ export const QB_ATTRS = [
   { id: 'vision', name: 'Vision', desc: 'Widens your field of view.' },
   { id: 'mobility', name: 'Mobility', desc: 'RUN button shows up sooner, faster scrambles, more jukes.' },
   { id: 'knowledge', name: 'Knowledge', desc: 'More audibles; at 6, motion every play; at 8, sack alerts and coverage reads.' },
-  { id: 'stamina', name: 'Stamina', desc: 'How long your release stays sharp in a game.' },
+  { id: 'stamina', name: 'Stamina', desc: 'Keeps your release quick and throws accurate late in games.' },
 ];
 export const ATTR_MAX = 10;
 

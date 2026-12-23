@@ -5,7 +5,7 @@ import { stadiumFor } from '../stadiums.js';
 import * as LG from '../league/league.js';
 import { logoImgHTML } from '../logos.js';
 const root = document.getElementById('menu');
-const BUILD = '12-22 scramble x mobility'; // shown on the home screen so you can tell your phone has the latest code
+const BUILD = '12-22 stamina'; // shown on the home screen so you can tell your phone has the latest code
 import { initAudio, sfx, soundEnabled, setSound, musicEnabled, setMusic } from '../audio.js';
 
 // audio unlocks on the first touch; every menu button clicks
