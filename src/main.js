@@ -5,7 +5,7 @@ import { FORMATION, QB_DEPTH, OL_X, PLAYS, coachCall, routeWaypoints, fourthDown
 import { initAudio, sfx, soundEnabled, setSound, setPaused } from './audio.js';
 import { loadPlayerModels, makePlayer3D, SKIN_TONES } from './players3d.js';
 import { loadPaddedModel, makePaddedPlayer, paddedReady } from './padded3d.js';
-import { ANALYST } from './league/data.js';
+import { ANALYST, rb2Share } from './league/data.js';
 
 // dev: ?noibm works around headless Chrome stalling on ImageBitmap texture decodes (tests only)
 if (/[?&]noibm/.test(location.search)) window.createImageBitmap = undefined;
@@ -301,6 +301,7 @@ function setupPlay() {
   sun.position.set(-26, 55, L + 18); sun.target.position.set(0, 0, L - 8); // keep shadows sharp around the play
   const fd = S.ballOn + S.toGo;
   fdLine.visible = fd < 100; fdLine.position.z = yardToZ(fd);
+  if (GM && GM.cfg.names && GM.cfg.names.RB2 && GM.cfg.names.RB) GM.rbOn = Math.random() < rb2Share(GM.cfg.names.RB.rating, GM.cfg.names.RB2.rating) ? 'RB2' : 'RB';
   if (!S.keepPlay) S.playIdx = coachCall(S.down, S.toGo, S.ballOn);
   S.keepPlay = false;
   drawCard(document.getElementById('cardcv'), PLAYS[S.playIdx]);
@@ -562,13 +563,15 @@ function handoff() {
 
 // ---------------- results ----------------
 // player ratings from the roster (80 when unknown): speed, hands and tackle-breaking
-const ovrOf = (label) => (GM && GM.cfg.names && GM.cfg.names[label] && GM.cfg.names[label].rating) || 80;
+// the backfield rotates: 'RB' is whichever back is in on this play (GM.rbOn = 'RB' or 'RB2')
+const onField = (label) => (label === 'RB' && GM && GM.rbOn) || label;
+const ovrOf = (label) => (GM && GM.cfg.names && GM.cfg.names[onField(label)] && GM.cfg.names[onField(label)].rating) || 80;
 const breakP = (label, base) => Math.max(0.04, base + (label === 'Y' ? 0.1 : 0) + (ovrOf(label) - 80) * 0.004); // tight ends stiff-arm through arm tackles
 // ---------------- who made the play: names and game totals for the result call ----------------
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
-function gameLine(label) { const G2 = (GM.lines ||= {}); return G2[label] || (G2[label] = { tg: 0, rec: 0, yds: 0, td: 0, car: 0, ryd: 0, rtd: 0 }); }
+function gameLine(label) { label = onField(label); const G2 = (GM.lines ||= {}); return G2[label] || (G2[label] = { tg: 0, rec: 0, yds: 0, td: 0, car: 0, ryd: 0, rtd: 0 }); }
 function playerName(label, short = false) {
-  const n = GM && GM.cfg.names && GM.cfg.names[label];
+  const n = GM && GM.cfg.names && GM.cfg.names[onField(label)];
   if (!n) return label === 'RB' ? 'the back' : label;
   return short ? n.last : `${n.first} ${n.last}`;
 }
@@ -577,7 +580,7 @@ const yd = (n) => `${n} yard${Math.abs(n) === 1 ? '' : 's'}`;
 // The middle banner stays short (no names); who made the play and his day so far goes in a small card on the side.
 function resultCall(res) {
   const lab = res.label, y = res.yards;
-  const named = !!(GM && GM.cfg.names && GM.cfg.names[lab]);
+  const named = !!(GM && GM.cfg.names && GM.cfg.names[onField(lab)]);
   const card = (line) => named ? { name: playerName(lab), pos: lab, line } : null;
   if (res.type === 'catch') {
     const g = GM ? gameLine(lab) : null;
@@ -1155,7 +1158,7 @@ document.getElementById('rpAgain').onclick = () => { if (S.replay) { S.replay.i 
 
 function simulate(dt) {
   S.t += dt;
-  const t = S.t; const L = losZ(); const live = S.phase === 'live';
+  const t = S.t; const L = losZ(); const live = S.phase === 'live'; const hadResult = !!S.result;
   // QB drop, then jog after the play once the ball is out and heading downfield (so you can see it)
   const jogTo = S.carrier ? S.carrier.e : (S.ballFlight ? { x: S.ballFlight.to.x, z: S.ballFlight.to.z } : null);
   if (!S.qbJog && jogTo && (S.cele || (S.carrier ? L - S.carrier.e.z > 6 : t - S.ballFlight.t0 > 0.6))) S.qbJog = true; // after a TD, jog over to the celebration
@@ -1172,7 +1175,7 @@ function simulate(dt) {
     moveToward(q, S.boot * 11, L + QB_DEPTH + 0.6, 5.2 + QB.mobility * 0.15, dt, 0.4); S.qb.x = q.x; S.qb.z = q.z;
   } else if (!sackedNow && !S.boot) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.6;
   else if (!sackedNow && S.boot && t <= 0.45) S.qb.z = L + QB_DEPTH + Math.min(1, t / 0.6) * 1.0;
-  if (S.result) return; // tackled on the scramble
+  if (S.result && !hadResult) return; // tackled on the scramble this frame
   // flea flicker: handoff, pitch back to the QB
   if (S.flea && live) fleaStep(t, L);
 
