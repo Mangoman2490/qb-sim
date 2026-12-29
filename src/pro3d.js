@@ -1,7 +1,7 @@
 // "Pro" football players: four rigged models (assets/models/football-player-pro-<build>.glb) that come with
 // their own 18-bone skeleton and clips: Ready, Idle, Run, Run_Ball, Throw, Catch, Tackle, Tackled, Celebrate,
 // plus (v2) Tackled_Forward, Backpedal, Block, Juke, Stiff_Arm, (v3) Catch_Run, Catch_Stand and
-// (v4) Sprint, Sprint_Ball, Stance_3pt, Stance_2pt, Stance_Out.
+// (v4) Sprint, Sprint_Ball, Stance_3pt, Stance_2pt, Stance_Out. (v5) lower knee lift in Run, Sprint and the clips built on them.
 // Unlike padded3d.js there is no auto-rigging; we drive the models' own clips.
 // Same player interface as makePaddedPlayer: { root, animate, recolor, throwPose, handPos, celebrate, is3D },
 // plus fallPose(kind, t) because these models fall with real clips instead of tipping the whole body over.
@@ -14,9 +14,9 @@ export const PRO_BUILDS = ['qb', 'line', 'skill', 'mid'];
 const TPL = {};
 const SKIN_MAT = /^skin/i;
 const S = 1.1;               // meters to yards (same as the other models; heights are kept as modeled)
-const RUN_MPS = 3.4;         // Run / Run_Ball / Stiff_Arm cover about 3.4 m/s at timeScale 1
+const RUN_MPS = 4.5;         // v5 Run / Run_Ball / Stiff_Arm cover 4.5 m/s at timeScale 1 (measured from the planted foot)
 const SPRINT_MPS = 7.0;      // Sprint / Sprint_Ball cover 7.0 m/s at timeScale 1
-const SPRINT_UP = 5.2, SPRINT_DOWN = 4.6; // m/s: switch to the sprint above 5.2, back to the jog below 4.6 (no flicker)
+const SPRINT_UP = 5.6, SPRINT_DOWN = 5.0; // m/s: switch to the sprint above 5.6, back to the jog below 5.0 (no flicker)
 const RUN_RESUME = 0.3;      // Stance_Out ends on Run at 0.3 s; the 2-point stance also breaks into Run there
 const RUN_LEN = 0.6, SPRINT_LEN = 0.5; // loop lengths: one full stride cycle each
 const BACK_MPS = 2.4;        // Backpedal covers about 2.4 m/s at timeScale 1
