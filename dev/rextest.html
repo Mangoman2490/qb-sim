@@ -1,0 +1,26 @@
+<pre id="testout">loading</pre>
+<script type="module">
+import * as LG from '../src/league/league.js';
+const T = (m) => document.getElementById('testout').textContent += '\n' + m;
+try {
+  localStorage.clear();
+  const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Guy', archetype: 'scrambler', college: 'x', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'random' });
+  LG.signWithTeam(L, 'JAX', 5); LG.startSeason(L); L.user.starter = true;
+  const G = { great: [26, 32, 340, 4, 0, 34, 17], ok: [20, 31, 230, 1, 1, 24, 20], bad: [14, 32, 160, 0, 3, 13, 27], okL: [21, 33, 240, 1, 1, 20, 24] };
+  const plan = ['great', 'great', 'great', 'bad', 'great', 'ok', 'bad', 'bad', 'bad', 'great', 'okL', 'great', 'great', 'ok', 'great', 'bad', 'great'];
+  for (const k of plan) {
+    if (L.phase !== 'regular') break;
+    const [cmp, att, pyd, ptd, int, my, opp] = G[k];
+    const g = LG.userGameThisWeek(L); if (!g) { LG.simRestOfWeek(L); continue; }
+    const wk = L.week + 1;
+    L.user.starter = true; L.user.warned = false;
+    LG.finishUserGame(L, { myScore: my, oppScore: opp, line: { cmp, att, pyd, ptd, int, car: 3, ryd: 12, rtd: 0 } });
+    L.user.starter = true;
+    const before = L.news.length;
+    LG.simRestOfWeek(L);
+    const recap = L.news.find((n) => n.kind === 'user' && /\d+\/\d+/.test(n.text));
+    const take = L.news.find((n) => n.kind === 'take' && n.week === wk);
+    T(`Wk${wk} [${k}] ${recap ? recap.text : ''}\n     REX: ${take ? take.text.replace(/^Rex Blarney: /, '') : '(no take)'}`);
+  }
+} catch (e) { T('ERR ' + e.message + ' ' + e.stack); }
+</script>

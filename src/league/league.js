@@ -578,7 +578,16 @@ function weeklyNews(L, games, hurt) {
 function userRecap(L, g, res, won, story, storyOk) {
   const me = L.players[L.user.pid]; const opp = g.home === L.user.teamId ? g.away : g.home;
   const l = res.line;
-  addNews(L, `${pname(me)} went ${l.cmp}/${l.att} for ${l.pyd} yds, ${l.ptd} TD${l.ptd === 1 ? '' : 's'}${l.int ? `, ${l.int} INT` : ''} in a ${Math.max(res.myScore, res.oppScore)}-${Math.min(res.myScore, res.oppScore)} ${won ? 'win over' : res.myScore === res.oppScore ? 'tie with' : 'loss to'} ${teamInfo(L, opp).city}.`, 'user');
+  const t = L.teams.find((x) => x.id === L.user.teamId), nm = teamInfo(L, L.user.teamId).name, oc = teamInfo(L, opp).city;
+  const rec = `${t.w}-${t.l}${t.t ? '-' + t.t : ''}`, sc = `${Math.max(res.myScore, res.oppScore)}-${Math.min(res.myScore, res.oppScore)}`;
+  const st = `${l.cmp}/${l.att}, ${l.pyd} yds, ${l.ptd} TD${l.ptd === 1 ? '' : 's'}${l.int ? `, ${l.int} INT` : ''}${l.ryd >= 25 ? `, ${l.ryd} rush yds` : ''}`;
+  const pr = passerRating(l), tie = res.myScore === res.oppScore;
+  const opts = tie ? [`${nm} and ${oc} tie, ${sc}. ${pname(me)}: ${st}.`]
+    : won && pr >= 110 ? [`${pname(me)} carves up ${oc} (${st}) as the ${nm} win ${sc} and move to ${rec}.`, `${pname(me)} shines in a ${sc} win over ${oc}: ${st}.`, `Big day for ${pname(me)}: ${st}. ${nm} beat ${oc} ${sc}.`]
+    : won ? [`${pname(me)} went ${st} in a ${sc} win over ${oc}.`, `${nm} beat ${oc} ${sc} to go ${rec}. ${pname(me)}: ${st}.`, `${nm} take care of ${oc}, ${sc}. ${pname(me)} finished ${st}.`]
+    : l.int >= 2 || pr < 60 ? [`A day to forget: ${pname(me)} (${st}) and the ${nm} fall to ${oc}, ${sc}.`, `${oc} beat the ${nm} ${sc}. ${pname(me)} struggled: ${st}.`]
+    : [`${nm} fall to ${oc}, ${sc}, and drop to ${rec}. ${pname(me)}: ${st}.`, `${pname(me)} went ${st} in a ${sc} loss to ${oc}.`, `${oc} hold off the ${nm}, ${sc}. ${pname(me)} finished ${st}.`];
+  addNews(L, pick(opts), 'user');
   if (story) addNews(L, storyOk ? story.winText : story.loseText, 'story');
 }
 function teamRecapBackup(L, g) {
@@ -890,25 +899,80 @@ function weeklyTake(L, games) {
   const pow = (me.awards || []).find((a) => a.k === 'pow' && a.y === L.year && a.w === L.week + 1);
   const rank = (L.mvpLast || []).indexOf(me.id);
   const rv = u.rival && L.players[u.rival];
-  if (g && u.starter) {
-    if (g.pr >= 115 && g.won) add('great', 5, pick([`${me.last}! ${me.last}!! ${g.pyd} yards, ${g.ptd} touchdowns. I don't want to hear ANYTHING else this week. The ${nm} have a QUARTERBACK.`, `Let me tell you something. What ${me.last} did out there? That's not luck. That's a MAN who's arrived.`, `I was wrong about ${me.last}. There, I said it. Write it down, because it won't happen again.`]));
-    else if (g.pr < 58) add('awful', 6, pick([`${me.last} looked LOST out there. ${g.int} interception${g.int === 1 ? '' : 's'}! Somebody check on the ${nm} coaching staff, because they have a decision to make.`, `I've seen better quarterback play at a car wash. ${me.last}, you are STINKING up the joint.`, `How long is this gonna go on? HOW LONG? ${me.last} is costing the ${nm} football games.`]));
-    else if (g.won) add('win', 2, pick([`The ${nm} got the W. ${me.last} did enough. Enough! Is that the standard now?`, `Solid day for ${me.last}. Not spectacular. Solid. I'll allow it.`]));
-    else add('loss', 3, pick([`Another loss for the ${nm}. At some point you gotta look at the quarterback, and I'm LOOKING.`, `${me.last} isn't the only problem. But he's the FIRST problem.`]));
-  }
+  const mine = g && u.starter ? rexOnYou(L, g) : null; // his read on your game comes first most weeks
+  if (mine && !/^meh/.test(mine.key) && R() < 0.85) { L.rexTone = { tone: REX_TONE[mine.key.split(':')[0]], y: L.year, w: L.week }; return take(L, mine.text); }
+  if (mine) add(mine.key, mine.w, mine.text);
   if (!u.starter) add('bench', 3, pick([`Free ${me.last}! I don't care what anybody says, put the kid in!`, `The ${nm} are sitting ${me.last} and it's working out about as well as you'd think.`, `${me.last} holding a clipboard. Is that the plan? THAT'S the plan?`]));
   if (pow) add('pow', 6, `${pow.label}: ${fullName(me)}. Now everybody wants to jump on the bandwagon. I was driving the bandwagon!`);
   if (team.streak >= 3) add('hot', 4, pick([`${team.streak} straight for the ${nm}! I'm not saying Super Bowl. I'm not NOT saying Super Bowl.`, `Nobody wants to see the ${nm} right now. ${team.streak} in a row. They're ROLLING.`]));
   if (team.streak <= -3) add('cold', 5, pick([`${-team.streak} straight losses. The ${nm} are in FREE FALL and somebody's gonna lose their job.`, `I can't watch the ${nm} anymore. ${-team.streak} in a row. It's PAINFUL.`]));
-  if (rank >= 0 && rank <= 2 && L.week >= 3) add('mvp', 4, `${me.last} in the MVP conversation? Top ${rank + 1}? I'll believe it when they hand him the trophy.`);
+  if (rank >= 0 && rank <= 2 && L.week >= 3) add('mvp', 4, rank === 0 ? pick([`${me.last} is the MVP favorite right now. Right now! Ask me again in December.`, `Everybody's handing ${me.last} the MVP already. Slow down. But... yeah, he's earned the conversation.`]) : pick([`${me.last} top ${rank + 1} in the MVP race? I'll believe it when they hand him the trophy.`, `${me.last} is creeping up the MVP board. No. ${rank + 1}. Don't look now.`]));
   if (rv && rv.season.gp && me.season.gp && L.week >= 3) add('rival', 2, rv.season.pyd > me.season.pyd ? `${pname(rv)} has ${rv.season.pyd} yards. ${me.last} has ${me.season.pyd}. They took ${rv.last} first for a REASON.` : `${me.last} has outthrown ${pname(rv)} so far. Draft day looks a little different now, doesn't it?`);
-  const pr = L.power; if (pr && pr.prev) { const i = pr.ids.indexOf(u.teamId), j = pr.prev.indexOf(u.teamId); if (j - i >= 5) add('pjump', 3, `The ${nm} jumped ${j - i} spots in the power rankings. Up to No. ${i + 1}. Respect it.`); if (i - j >= 5) add('pdrop', 3, `The ${nm} fell ${i - j} spots in the power rankings. That's where they belong.`); }
+  const pr = L.power; if (pr && pr.prev) { const i = pr.ids.indexOf(u.teamId), j = pr.prev.indexOf(u.teamId); const wonNow = g ? g.won : null; if (j - i >= 5 && wonNow !== false) add('pjump', 3, `The ${nm} jumped ${j - i} spots in the power rankings. Up to No. ${i + 1}. Respect it.`); if (i - j >= 5 && wonNow !== true) add('pdrop', 3, `The ${nm} fell ${i - j} spots in the power rankings. That's where they belong.`); }
   // league takes now and then
   const top = L.power?.ids?.[0];
   if (top && top !== u.teamId) add('league', 1, `The ${teamInfo(L, top).name} are the best team in football right now. I don't wanna hear otherwise.`);
   if (!opts.length || R() < 0.15) return;
   let tw = opts.reduce((a, [w]) => a + w, 0), r = R() * tw;
-  for (const [w, t, key] of opts) if ((r -= w) <= 0) { used[key] = now; return take(L, t); }
+  for (const [w, t, key] of opts) if ((r -= w) <= 0) {
+    used[key] = now;
+    const tone = REX_TONE[key.split(':')[0]]; if (tone) L.rexTone = { tone, y: L.year, w: L.week };
+    return take(L, t);
+  }
+}
+// ---- Rex's running opinion of you: he remembers your recent form and what he said last time ----
+const REX_TONE = { great: 'pos', believer: 'pos', crow: 'pos', grudging: 'pos', mehWin: 'mid', offnight: 'mid', awful: 'neg', bench: 'neg', mehLoss: 'mid' };
+const grade = (g) => clamp((g.pr - 88) / 35, -1, 1) + (g.won ? 0.12 : -0.12) - (g.int >= 3 ? 0.3 : 0);
+function rexLine(L, kind, lines) { // a line he hasn't used this season
+  const said = (L.rexSaid && L.rexSaid.y === L.year) ? L.rexSaid : (L.rexSaid = { y: L.year, k: {} });
+  const fresh = lines.map((t, i) => [t, kind + i]).filter(([t, k]) => t && !said.k[k]);
+  const [t, k] = fresh.length ? pick(fresh) : pick(lines.map((t2, i) => [t2, kind + i]).filter(([t2]) => t2));
+  said.k[k] = 1; return t;
+}
+function rexOnYou(L, g) {
+  const u = L.user, me = L.players[u.pid], last = me.last, team = L.teams.find((t) => t.id === u.teamId), nm = teamInfo(L, u.teamId).name;
+  const opp = teamInfo(L, g.opp).city, rec = `${team.w}-${team.l}${team.t ? '-' + team.t : ''}`, S = me.season;
+  const hist = u.recent.slice(0, -1).reverse(); // games before this one, newest first
+  const W = [1, 0.7, 0.5, 0.35]; let rs = 0, ws = 0; hist.slice(0, 4).forEach((h, i) => { rs += grade(h) * W[i]; ws += W[i]; });
+  const rep = ws ? rs / ws : 0, gm = grade(g);
+  const run = (ok) => { let n = 0; for (const h of u.recent.slice().reverse()) { if (!ok(grade(h))) break; n++; } return n; };
+  const goodRun = run((x) => x >= 0.4), badRun = run((x) => x <= -0.3);
+  const lastTone = L.rexTone && L.rexTone.y === L.year && L.week - L.rexTone.w <= 2 ? L.rexTone.tone : null;
+  const nextG = L.schedule[L.week + 1]?.find((x) => x.home === u.teamId || x.away === u.teamId);
+  const next = nextG ? teamInfo(L, nextG.home === u.teamId ? nextG.away : nextG.home).city : 'whoever is next';
+  const qbs = Object.values(L.players).filter((p) => p.pos === 'QB' && p.season.gp).sort((a, b) => b.season.pyd - a.season.pyd);
+  const yr = qbs.indexOf(me) + 1, rankTxt = yr === 1 ? 'first in the league' : yr && yr <= 5 ? `top ${yr <= 3 ? 3 : 5} in the league` : null;
+  const mvp = (L.mvpLast || []).indexOf(me.id);
+  const late = L.week >= L.schedule.length - 4 && L.phase === 'regular' ? ` ${L.schedule.length - L.week - 1} weeks left. Every game is a playoff game now.` : '';
+  const ints = `${g.int} interception${g.int === 1 ? '' : 's'}`;
+  let kind;
+  if (gm >= 0.45) kind = lastTone === 'neg' && R() < 0.7 ? 'crow' : goodRun >= 3 ? 'believer' : rep < -0.15 ? 'grudging' : 'great';
+  else if (gm <= -0.35) kind = rep >= 0.35 ? 'offnight' : (badRun >= 2 || rep <= -0.3) ? 'bench' : 'awful';
+  else kind = g.won ? 'mehWin' : 'mehLoss';
+  const P = {
+    great: [`${last}! ${g.pyd} yards, ${g.ptd} touchdowns against ${opp}. The ${nm} have a QUARTERBACK.`, `That's the guy they drafted. ${g.ptd} touchdowns, no hesitation, and ${opp} had no answers.`,
+      `${g.pyd} yards. You know what that is? That's a statement. The ${nm} are ${rec} and nobody wants to play them.`, `I watched the ${opp} game twice. TWICE. ${last} was seeing it before it happened.`,
+      `When ${last} plays like that, the ${nm} can beat anybody. Anybody. I mean that.`, `Put the tape on. Pocket like a rocking chair, ball out on time. That's grown-man quarterbacking from ${last}.`],
+    believer: [`That's ${goodRun} straight big games from ${last}. I'm not "warming up" to him anymore. I'm a BELIEVER.`, `At what point do we stop calling it a hot streak? ${last} is just GOOD. ${S.ptd} touchdowns on the year.`,
+      rankTxt && `${last} is ${rankTxt} in passing yards and I don't think he's peaked. That's SCARY.`, `Every week I wait for ${last} to come back to earth. Every week he says no.`,
+      mvp >= 0 && mvp <= 2 && `Say it with me: ${last}. For. MVP. I've been saying it for weeks.`, `The ${nm} at ${rec} with ${last} playing like this? Book the playoff tickets.${late}`],
+    grudging: [`OK. OK! That was good. One game. I need to see it again before I buy in.`, `Credit where it's due: ${last} was sharp against ${opp}. Now do it two weeks in a row.`,
+      `Was that the real ${last}, or did ${opp} just forget to show up? Ask me next week.`, `I'm not taking anything back yet. But ${g.ptd} touchdowns... that'll make a man think.`],
+    crow: [`Last week I said ${last} was the problem. This week? I'll eat that. Somebody pass the ketchup.`, `I've been hard on ${last}. He made me look silly against ${opp}. I'm big enough to say it.`,
+      `My phone is blowing up. Yes, I saw it. Yes, ${last} proved me wrong. Happy now?`],
+    offnight: [`Rough one for ${last}, but relax. The guy's been great. Even the best have days like that.`, g.int >= 2 && `${ints}? Not like him. I'm not worried. One bad day doesn't erase ${S.ptd} touchdowns.`,
+      `${last} threw it to the other team more than I'd like. Still my guy. Let's see him bounce back against ${next}.`, `Everybody calm down. ${last} had an off night. Panic is for people who don't watch the games.`,
+      `That wasn't the ${last} we've seen all season. I want to see how he answers it.`],
+    awful: [`${last} looked lost out there. ${ints}. That can't happen against ${opp}.`, `I've seen better decisions at an all-you-can-eat buffet. ${last}, slow DOWN.`,
+      `That one's on the quarterback. No rhythm, no feel. The ${nm} deserve better than that.`, `Rough tape. ${last} was holding it, forcing it, guessing. Gotta clean that up FAST, because ${next} is next.`],
+    bench: [`That's ${Math.max(2, badRun)} bad weeks in a row. I'm not mad, I'm just asking: how long do the ${nm} wait?`, `At some point the coach has to make a call on ${last}. I think that point is NOW.`,
+      lastTone === 'neg' && `I said it last week and I'll say it LOUDER: ${last} isn't getting it done.`, S.int >= 8 && `${S.int} interceptions on the year. I don't care how talented you are. That's a benching.`],
+    mehWin: [`The ${nm} won. ${last} did enough. Enough! Is that the standard now?`, `Not pretty, but they're ${rec}. ${last} managed the game. Sometimes that's the job.`,
+      `Win ugly, win pretty, it's a W. ${last} didn't lose it for them, and that counts.`, rep >= 0.35 ? `Quiet day by ${last}'s standards. Still won. That's what good teams do.${late}` : `${g.pyd} yards and a win. Nothing crazy. The ${nm} will take it.${late}`],
+    mehLoss: [`Another loss. ${last} wasn't the problem, but he wasn't the answer either.`, `The ${nm} drop to ${rec}. ${last} was fine. FINE doesn't beat ${opp}.`,
+      `Close one. I want to see ${last} take over in those moments, and he didn't.${late}`, `I don't put this one on ${last}. The defense? That's a whole different show.`],
+  };
+  return { key: kind + ':' + L.week, w: kind === 'mehWin' || kind === 'mehLoss' ? 3 : 6, text: rexLine(L, kind, P[kind]) };
 }
 
 // teammates' big days and awards, called out as your-team news
