@@ -1092,7 +1092,7 @@ function backgroundStories(L) {
 }
 
 
-// ---------------- the QB's wish list ----------------
+// ---------------- the QB's recruit list ----------------
 // Earn it (a title with your current team plus seasons there, or MVPs) and you can name players you want. The GM builds
 // the deal himself: the news leaks it the week before, then the trade lands at the start of the season or at the deadline.
 const WISH_POS = new Set(['RB', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S']);

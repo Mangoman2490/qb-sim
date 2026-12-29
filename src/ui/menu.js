@@ -425,7 +425,7 @@ TABS.team = (box) => {
   box.querySelector('#teamPick').onchange = (e) => { teamView = e.target.value; TABS.team(box); box.scrollTop = 0; };
   wireWish(box, () => TABS.team(box));
 };
-// ---- wish list: once you've earned it, name players and the GM goes and gets them ----
+// ---- recruit list: once you've earned it, name players and the GM goes and gets them ----
 const WISH_OK = ['RB', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S'];
 function canWish(p) {
   if (!L || p.isUser || !p.team || p.team === L.user.teamId || p.id === L.user.rival || !WISH_OK.includes(p.pos)) return false;
@@ -443,10 +443,10 @@ function wishCardHTML() {
     const how = [];
     how.push(W.ring ? `Title here ✓ · play ${Math.max(0, 2 - W.ten)} more season${2 - W.ten === 1 ? '' : 's'} with the team` : 'Win a Super Bowl with this team, then play 2 seasons here');
     how.push(`or win 2 MVPs (you have ${W.mvps})`);
-    return `<div class="m-card"><h3 class="m-h3">Wish list <span class="m-tag">Locked</span></h3>
+    return `<div class="m-card"><h3 class="m-h3">Recruit list <span class="m-tag">Locked</span></h3>
       <p class="m-small m-muted" style="line-height:1.45;margin:4px 0">Stars get a say in who joins them. ${how.join(', ')}. Then you can name players and the GM will try to trade for them.</p>${rows}</div>`;
   }
-  return `<div class="m-card" style="border-color:#ffcf3d"><h3 class="m-h3">Wish list <span class="m-tag gold">${W.left} of ${W.total} left</span></h3>
+  return `<div class="m-card" style="border-color:#ffcf3d"><h3 class="m-h3">Recruit list <span class="m-tag gold">${W.left} of ${W.total} left</span></h3>
     <p class="m-small m-muted" style="line-height:1.45;margin:4px 0">Name a player and the GM builds the trade. The news leaks it a week early, and the deal lands ${when}. Suggestions you use are gone until you earn more (more seasons here, a title, or MVPs). If the deal falls through, you get the suggestion back.</p>
     ${W.left ? '<button class="m-btn gold" data-wishpick style="margin:6px 0">Suggest a player</button>' : ''}${rows}
     <div class="m-small m-muted" style="margin-top:6px">${W.ringSlots ? `Title + ${W.ten} seasons here: ${W.ringSlots}` : ''}${W.ringSlots && W.mvpSlots ? ' · ' : ''}${W.mvpSlots ? `${W.mvps} MVPs: ${W.mvpSlots}` : ''} (you get the higher, max 3)</div></div>`;
