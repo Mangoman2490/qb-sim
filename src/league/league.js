@@ -196,6 +196,7 @@ export function startSeason(L) {
     if (free.length) L.schedule[pick(free)] = r;
   }
   for (const t of L.teams) t.fired = false;
+  wishTick(L, 'preseason', 'trade');
   L.power = null; updatePower(L);
   planStories(L);
   addNews(L, `The ${L.year} season kicks off. ${teamLabel(L, favorite(L))} open as title favorites.`, 'season');
@@ -765,6 +766,7 @@ export function runOffseason(L) {
   // forget retired players (history keeps their names) so saves stay small
   for (const [id, p] of Object.entries(L.players)) if (p.retired && !p.isUser && id !== L.user.rival) delete L.players[id];
   runDraft(L);
+  wishTick(L, 'preseason', 'rumor');
   // fill any star slots opened by retirements with rookies
   for (const t of L.teams) for (const pos of new Set(STAR_POS)) {
     const need = STAR_POS.filter((x) => x === pos).length;
@@ -1045,6 +1047,8 @@ function backgroundStories(L) {
   const len = L.schedule.length, w = L.week; const me = L.user.teamId;
   const active = (p) => p.team && !p.retired && !p.isUser && p.id !== L.user.rival;
   const all = Object.values(L.players).filter(active);
+  if (w === Math.floor(len * 0.55) - 1) wishTick(L, 'deadline', 'rumor');
+  if (w === Math.floor(len * 0.55)) wishTick(L, 'deadline', 'trade');
   // trade deadline, a bit past midseason
   if (w === Math.floor(len * 0.55)) {
     const sellers = L.teams.filter((t) => winPct(t) <= 0.4).sort(() => R() - 0.5), buyers = L.teams.filter((t) => winPct(t) >= 0.6).sort(() => R() - 0.5);
@@ -1087,6 +1091,135 @@ function backgroundStories(L) {
   if (R() < 0.1) { const p = pick(all.filter((x) => x.rating >= 85 && x.age <= 29)); if (p) addNews(L, `${fullName(p)} signs a big extension with ${teamLabel(L, p.team)}.`, 'buzz'); }
 }
 
+
+// ---------------- the QB's wish list ----------------
+// Earn it (a title with your current team plus seasons there, or MVPs) and you can name players you want. The GM builds
+// the deal himself: the news leaks it the week before, then the trade lands at the start of the season or at the deadline.
+const WISH_POS = new Set(['RB', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S']);
+const deadlineWeek = (L) => Math.floor((L.schedule?.length || L.settings.seasonLen) * 0.55);
+function tenureHere(L) { let n = 0; for (const s of L.history.userSeasons) { if (s.team !== L.user.teamId) break; n++; } return n; }
+export function wishInfo(L) {
+  const u = L.user, ten = tenureHere(L);
+  const ring = L.history.userSeasons.slice(0, ten).some((s) => s.champ);
+  const mvps = L.history.userSeasons.filter((s) => s.mvp).length;
+  const ringSlots = ring ? (ten >= 4 ? 3 : ten >= 3 ? 2 : ten >= 2 ? 1 : 0) : 0;
+  const mvpSlots = mvps >= 3 ? 2 : mvps >= 2 ? 1 : 0;
+  const total = Math.min(3, Math.max(ringSlots, mvpSlots));
+  const used = (u.wishUsed || {})[u.teamId] || 0;
+  const list = (u.wishes || []).filter((w) => w.team === u.teamId);
+  return { total, used, left: Math.max(0, total - used), ten, ring, mvps, ringSlots, mvpSlots, list, when: wishWhen(L) };
+}
+function wishWhen(L) {
+  if (L.phase === 'regular' && L.week <= deadlineWeek(L)) return 'deadline';
+  return 'preseason';
+}
+// what a player is worth in a trade: rating matters most, age discounts it
+export function tradeValue(p) {
+  const af = p.age <= 24 ? 1.2 : p.age <= 27 ? 1 : p.age <= 29 ? 0.85 : p.age <= 31 ? 0.65 : 0.45;
+  return Math.pow(Math.max(0, p.rating - 70), 1.8) * af;
+}
+const pickLabel = (k) => `${k.season + 1} ${k.round === 1 ? '1st' : '2nd'}-round pick`;
+function pickValue(L, teamId, k) {
+  const rank = [...L.teams].sort((a, b) => teamOvr(b) - teamOvr(a)).findIndex((t) => t.id === teamId) + 1; // 1 = best team = latest pick
+  const v1 = k.season === L.year ? 120 + 70 * (rank - 1) / 31 : 150;
+  return k.round === 1 ? v1 : v1 * 0.3;
+}
+// who owns a pick (picks can be traded away)
+function pickOwner(L, season, round, team) { const o = (L.pickTrades || []).find((x) => x.season === season && x.round === round && x.from === team); return o ? o.to : team; }
+export function requestWish(L, pid) {
+  const u = L.user, info = wishInfo(L), p = L.players[pid];
+  if (!info.left) return { ok: false, msg: 'No suggestions left.' };
+  if (!p || p.retired || !p.team || p.isUser || p.id === u.rival) return { ok: false, msg: 'That player can\'t be traded for.' };
+  if (!WISH_POS.has(p.pos)) return { ok: false, msg: 'Pick a skill player or a defender.' };
+  if (p.team === u.teamId) return { ok: false, msg: 'He\'s already on your team.' };
+  if ((u.wishes || []).some((w) => w.pid === pid && ['pending', 'rumor'].includes(w.status))) return { ok: false, msg: 'Already on your list.' };
+  const when = wishWhen(L);
+  const w = { pid, name: fullName(p), pos: p.pos, team: u.teamId, from: p.team, when, status: 'pending', year: L.year, at: L.week };
+  (u.wishes ||= []).push(w); (u.wishUsed ||= {})[u.teamId] = info.used + 1;
+  // the leak comes a week before the move
+  if (when === 'preseason' ? L.phase === 'offseason' : L.week >= deadlineWeek(L) - 1) wishRumor(L, w);
+  return { ok: true, when, w };
+}
+function wishRumor(L, w) {
+  const p = L.players[w.pid]; if (!p || !p.team || p.team === w.team) return;
+  w.status = 'rumor';
+  const me = L.players[L.user.pid];
+  addNews(L, `Sources: the ${teamInfo(L, w.team).name} are working the phones on ${fullName(p)} (${p.pos}, ${p.rating} OVR, ${teamInfo(L, p.team).abbr}). ${me.last} has made it clear he wants him${w.when === 'deadline' ? ' before the deadline' : ''}.`, 'user');
+}
+function wishTick(L, when, step) {
+  for (const w of (L.user.wishes || [])) {
+    if (w.when !== when || !['pending', 'rumor'].includes(w.status)) continue;
+    if (w.team !== L.user.teamId) { w.status = 'cancelled'; continue; } // you moved on
+    if (step === 'rumor') { if (w.status === 'pending') wishRumor(L, w); }
+    else executeWish(L, w);
+  }
+}
+function refundWish(L, w) { const u = L.user; if (u.wishUsed?.[w.team]) u.wishUsed[w.team]--; }
+function executeWish(L, w) {
+  const u = L.user, me = w.team, p = L.players[w.pid];
+  if (!p || p.retired || !p.team) { w.status = 'failed'; w.why = 'He retired'; refundWish(L, w); return; }
+  if (p.team === me) { w.status = 'done'; return; }
+  syncTeamRatings(L); // settle the baseline so the trade itself moves the team ratings
+  const them = p.team, T = L.teams.find((t) => t.id === them);
+  const theirs = Object.values(L.players).filter((x) => x.team === them && !x.retired && !x.isUser);
+  const isBest = theirs.every((x) => x === p || x.rating <= p.rating);
+  const rank = [...L.teams].sort((a, b) => teamOvr(b) - teamOvr(a)).findIndex((t) => t.id === them) + 1;
+  const contender = L.phase === 'regular' && L.week > 0 ? winPct(T) >= 0.6 : rank <= 6;
+  const sameDiv = teamInfo(L, them).div === teamInfo(L, me).div && teamInfo(L, them).conf === teamInfo(L, me).conf;
+  const failP = Math.min(0.45, 0.1 + (contender && isBest ? 0.3 : contender ? 0.1 : 0) + (sameDiv ? 0.1 : 0));
+  const need = tradeValue(p) * (contender ? 1.25 : 1.1);
+  // the GM's package: the man he replaces (if he's not worth more than the target), then picks, then other players
+  const mine = Object.values(L.players).filter((x) => x.team === me && !x.retired && !x.isUser && x.id !== u.rival && x.pos !== 'QB');
+  const give = [], picks = []; let got = 0;
+  const swap = mine.filter((x) => x.pos === p.pos).sort((a, b) => a.rating - b.rating)[0];
+  if (swap && tradeValue(swap) <= need * 0.8) { give.push(swap); got += tradeValue(swap); }
+  const owned = [[L.year, 2], [L.year + 1, 2], [L.year, 1], [L.year + 1, 1]].map(([season, round]) => ({ season, round }))
+    .filter((k) => pickOwner(L, k.season, k.round, me) === me);
+  // close the gap with the smallest piece that covers it; if nothing does, add the biggest pick (players last)
+  const core = mine.filter((x) => !give.includes(x)).sort((a, b) => tradeValue(b) - tradeValue(a)).slice(0, 2); // he keeps your two best players if he can
+  const pool = [...owned.map((k) => ({ k, v: pickValue(L, me, k) })), ...mine.filter((x) => !give.includes(x) && !core.includes(x)).map((x) => ({ x, v: tradeValue(x) }))];
+  let coreIn = false;
+  while (got < need && (pool.length || !coreIn)) {
+    if (!pool.length) { coreIn = true; pool.push(...core.map((x) => ({ x, v: tradeValue(x) }))); continue; }
+    const gap = need - got;
+    const star = (a) => a.x && a.x.rating >= 85; // good players go only once the picks are gone
+    const cover = pool.filter((a) => a.v >= gap && !star(a)).sort((a, b) => (a.v * (a.x ? 1.15 : 1)) - (b.v * (b.x ? 1.15 : 1)))[0];
+    const a = cover || pool.filter((a) => a.k).sort((a, b) => b.v - a.v)[0] || pool.filter((a) => !star(a)).sort((a, b) => b.v - a.v)[0] || pool.sort((a, b) => a.v - b.v)[0];
+    pool.splice(pool.indexOf(a), 1); got += a.v;
+    if (a.k) picks.push(a.k); else give.push(a.x);
+  }
+  const tm = teamInfo(L, them), mt = teamInfo(L, me);
+  if (got < need) { w.status = 'failed'; w.why = 'Couldn\'t afford him'; refundWish(L, w); addNews(L, `The ${mt.name} couldn't put together enough to pry ${fullName(p)} away from ${tm.city}.`, 'user'); return; }
+  if (R() < failP) {
+    w.status = 'failed'; w.why = contender && isBest ? `${tm.name} won't move their best player` : 'Talks fell apart'; refundWish(L, w);
+    addNews(L, `Talks between the ${mt.name} and ${tm.name} over ${fullName(p)} have fallen apart. ${contender && isBest ? `${tm.city} won't move its best player.` : 'The sides couldn\'t agree on a price.'}`, 'user');
+    return;
+  }
+  // make the trade
+  p.lastTeamBefore = them; p.team = me; p.viaTrade = { year: L.year, from: them }; p.backup = false;
+  for (const x of give) { x.lastTeamBefore = me; x.team = them; x.backup = false; }
+  for (const k of picks) (L.pickTrades ||= []).push({ ...k, from: me, to: them });
+  // keep both rosters whole: the team that lost a starter signs a replacement; extras at a spot are released
+  for (const [tid, pos] of [[them, p.pos], ...give.map((x) => [me, x.pos])]) {
+    const need2 = STAR_POS.filter((x) => x === pos).length;
+    const have = Object.values(L.players).filter((x) => x.team === tid && x.pos === pos && !x.retired && !x.isUser).length;
+    for (let i = have; i < need2; i++) makePlayer(L, pos, tid, { age: rint(25, 30), rating: 68 + rint(0, 6) });
+  }
+  for (const tid of [me, them]) for (const pos of new Set(STAR_POS)) {
+    const need2 = STAR_POS.filter((x) => x === pos).length;
+    const room = Object.values(L.players).filter((x) => x.team === tid && x.pos === pos && !x.retired && !x.isUser && x.id !== u.rival && x !== p).sort((a, b) => a.rating - b.rating);
+    while (room.length + (p.team === tid && p.pos === pos ? 1 : 0) > need2 + 1) { const cut = room.shift(); cut.team = null; cut.retired = true; }
+  }
+  syncTeamRatings(L);
+  w.status = 'done'; w.got = [...give.map((x) => `${fullName(x)} (${x.pos})`), ...picks.map(pickLabel)];
+  const big = p.rating >= 88;
+  const sent = w.got.length ? w.got.join(', ').replace(/, ([^,]*)$/, ' and $1') : 'future considerations';
+  addNews(L, `${big ? 'BLOCKBUSTER: ' : 'Trade: '}the ${mt.city} ${mt.name} acquire ${fullName(p)} (${p.pos}, ${p.rating} OVR) from the ${tm.name} for ${sent}.`, 'user');
+  const qb = L.players[u.pid];
+  take(L, big ? pick([`You give ${qb.last} a weapon like ${p.last}? Lock it in. That's a playoff team. I said what I said.`, `${qb.last} asked, and ${mt.city} delivered. That's what being THE guy gets you.`])
+    : pick([`Nice little move. ${p.last} makes ${qb.last}'s life easier.`, `Not flashy, but ${p.last} fills a hole. Smart.`]));
+}
+
 // ---------------- the draft: two rounds, worst teams first ----------------
 // 2027 uses the real prospect board; later years get a generated class. Rookies at the positions the sim tracks join the
 // roster and push out the weakest player there; linemen get drafted too but don't join (the sim doesn't track linemen).
@@ -1102,7 +1235,7 @@ function runDraft(L) {
   const champ = L.history.champions[0]?.team; if (champ) { order.splice(order.indexOf(champ), 1); order.push(champ); }
   const picks = []; const taken = new Set();
   for (let round = 1; round <= 2; round++) for (let i = 0; i < order.length; i++) {
-    const tid = order[i];
+    const tid = pickOwner(L, L.year, round, order[i]); // a traded pick is used by the team that owns it now
     // best player available, nudged toward a position the team needs (its weakest tracked starter)
     const need = STAR_POS.map((pos) => ({ pos, r: Math.min(...Object.values(L.players).filter((p) => p.team === tid && p.pos === pos && !p.retired).map((p) => p.rating), 99) })).sort((a, b) => a.r - b.r)[0]?.pos;
     const avail = board.filter((p) => !taken.has(p));

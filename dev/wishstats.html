@@ -1,0 +1,27 @@
+<pre id="testout">loading</pre>
+<script type="module">
+import * as LG from '../src/league/league.js';
+const out = []; const T = (m) => { out.push(m); document.getElementById('testout').textContent = out.join('\n'); };
+try {
+  let ok = 0, fail = {}, n = 0;
+  for (let i = 0; i < 30; i++) {
+    localStorage.clear();
+    const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Guy', archetype: 'scrambler', college: 'x', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'random' });
+    const me = L.teams[i % 32].id; LG.signWithTeam(L, me, 5); L.user.starter = true;
+    L.history.userSeasons.unshift({ year: 2025, team: me, champ: true }, { year: 2026, team: me }, { year: 2024, team: me }, { year: 2023, team: me });
+    L.phase = 'offseason';
+    const pool = Object.values(L.players).filter((p) => ['WR', 'CB', 'EDGE', 'TE', 'RB'].includes(p.pos) && p.team && p.team !== me && p.rating >= 80);
+    const tgt = pool[Math.floor(Math.random() * pool.length)];
+    const before = Object.values(L.players).filter((p) => p.team === me && !p.retired && !p.isUser).length;
+    const ovr0 = L.teams.find((t) => t.id === me); const o0 = ovr0.off, d0 = ovr0.def;
+    const r = LG.requestWish(L, tgt.id); if (!r.ok) { T('req fail ' + r.msg); continue; }
+    LG.startSeason(L); n++;
+    const w = L.user.wishes[0];
+    const after = Object.values(L.players).filter((p) => p.team === me && !p.retired && !p.isUser).length;
+    const t = L.teams.find((x) => x.id === me);
+    if (w.status === 'done') ok++; else fail[w.why] = (fail[w.why] || 0) + 1;
+    T(`${me} wants ${tgt.pos} ${tgt.rating} (${tgt.age}) -> ${w.status}${w.why ? ' (' + w.why + ')' : ''} ${w.got ? '| gave: ' + w.got.join(', ') : ''} | roster ${before}->${after} | off ${o0}->${t.off} def ${d0}->${t.def} | left ${LG.wishInfo(L).left}`);
+  }
+  T(`\nSUCCESS ${ok}/${n}  fails ${JSON.stringify(fail)}`);
+} catch (e) { T('ERROR ' + e.message + '\n' + e.stack); }
+</script>

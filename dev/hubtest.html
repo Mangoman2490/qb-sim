@@ -1,0 +1,31 @@
+<!doctype html><html><body style="margin:0;background:#000">
+<iframe id="f" style="width:932px;height:430px;border:0"></iframe>
+<pre id="testout" style="color:#fff;position:absolute;top:0;left:940px">loading</pre>
+<script type="module">
+import * as LG from '../src/league/league.js';
+const T = (m) => document.getElementById('testout').textContent += '\n' + m;
+const mode = new URLSearchParams(location.search).get('m') || 'team';
+localStorage.clear();
+const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Guy', archetype: 'scrambler', college: 'x', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'random' });
+const me = 'JAX'; LG.signWithTeam(L, me, 5); LG.startSeason(L); L.user.starter = true;
+if (mode !== 'locked') {
+  L.history.userSeasons.unshift({ year: 2025, team: me }, { year: 2026, team: me, champ: true }, { year: 2024, team: me });
+  const t = Object.values(L.players).filter((p) => p.pos === 'WR' && p.team && p.team !== me).sort((a, b) => b.rating - a.rating)[3];
+  LG.requestWish(L, t.id);
+}
+// draft pick ownership check
+L.pickTrades = [{ season: L.year, round: 1, from: me, to: 'CIN' }];
+const errs = []; window.addEventListener('error', (e) => errs.push(e.message));
+LG.saveLeague(L, 1); localStorage.setItem('qbsim_last_slot', '1');
+const f = document.getElementById('f'); f.src = '../index.html?noibm';
+f.onload = () => setTimeout(() => {
+  const w = f.contentWindow; w.addEventListener('error', (e) => errs.push(e.message));
+  try {
+    w.document.querySelector('[data-go="continue"]').click();
+    w.QBMenu.go('hub', { tab: mode === 'other' ? 'team' : 'team' });
+    if (mode === 'picker') w.document.querySelector('[data-wishpick]')?.click();
+    if (mode === 'other') { const sel = w.document.querySelector('#teamPick'); sel.value = 'CIN'; sel.dispatchEvent(new Event('change')); }
+    T('wish btns on page: ' + w.document.querySelectorAll('[data-want]').length + ' picker: ' + !!w.document.querySelector('[data-wishpick]') + ' errors: ' + (errs.join('|') || 'none'));
+  } catch (e) { T('ERR ' + e.message); }
+}, 800);
+</script></body></html>

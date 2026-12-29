@@ -1,0 +1,15 @@
+<pre id="testout">loading</pre>
+<script type="module">
+import * as LG from '../src/league/league.js';
+const T = (m) => document.getElementById('testout').textContent += '\n' + m;
+try {
+  localStorage.clear();
+  const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Guy', archetype: 'scrambler', college: 'x', seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'random' });
+  LG.signWithTeam(L, 'JAX', 5); LG.startSeason(L);
+  L.pickTrades = [{ season: L.year, round: 1, from: 'JAX', to: 'CIN' }, { season: L.year, round: 2, from: 'JAX', to: 'DEN' }];
+  let g = 0; while (L.phase !== 'offseason' && g++ < 40) LG.simRestOfWeek(L);
+  LG.runOffseason(L);
+  const d = L.history.drafts[0];
+  T(`JAX picks: ${d.picks.filter((p) => p.team === 'JAX').length} | CIN round1: ${d.picks.filter((p) => p.team === 'CIN' && p.round === 1).length} | DEN round2: ${d.picks.filter((p) => p.team === 'DEN' && p.round === 2).length} | total ${d.picks.length}`);
+} catch (e) { T('ERR ' + e.message + ' ' + e.stack); }
+</script>

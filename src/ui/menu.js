@@ -413,7 +413,7 @@ TABS.team = (box) => {
   const statLine = (p) => p.season.gp ? lineFor(p.pos, p.season) : '<span class="m-muted">—</span>';
   const table = (title, list, fan) => `<div class="m-card"><h3 class="m-h3">${title}</h3><table class="m-tbl">
     <tr><th>Pos</th><th>Player</th><th class="num">Age</th><th class="num">OVR</th><th class="num">GP</th><th>Season</th>${fan ? '<th class="num">FPTS</th>' : ''}</tr>
-    ${list.map((p) => `<tr class="${p.isUser ? 'me' : ''}"><td><b>${p.pos}</b></td><td>${pLink(p)}${p.isUser ? ' <span class="m-tag gold">YOU</span>' : ''}${outTag(p)}${p.rookie ? ' <span class="m-muted m-small">R</span>' : ''}</td>
+    ${list.map((p) => `<tr class="${p.isUser ? 'me' : ''}"><td><b>${p.pos}</b></td><td>${pLink(p)}${p.isUser ? ' <span class="m-tag gold">YOU</span>' : ''}${outTag(p)}${p.rookie ? ' <span class="m-muted m-small">R</span>' : ''}${canWish(p) ? ` <button class="m-btn" data-want="${p.id}" style="display:inline-block;min-height:0;padding:2px 8px;font-size:11px;margin-left:4px">Want him</button>` : ''}</td>
       <td class="num">${p.age}</td><td class="num"><b class="${rateCls(p.rating)}">${p.rating}</b></td><td class="num">${p.season.gp}</td><td class="m-small">${statLine(p)}</td>${fan ? `<td class="num"><b>${LG.fpts(p.season)}</b></td>` : ''}</tr>`).join('')}</table></div>`;
   const opts = L.teams.map((x) => ({ id: x.id, label: LG.teamLabel(L, x.id) })).sort((a, b) => a.label.localeCompare(b.label));
   box.innerHTML = `<div class="m-card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
@@ -421,9 +421,59 @@ TABS.team = (box) => {
         <div class="m-small m-muted">${rec(t)} · ${ti.conf} ${ti.div} · PF ${t.pf} · PA ${t.pa}</div>${ratings(t)}</div>
       <select class="m-input" id="teamPick" style="margin-left:auto;width:auto;min-width:190px">
         ${opts.map((o) => `<option value="${o.id}" ${o.id === id ? 'selected' : ''}>${esc(o.label)}${o.id === L.user.teamId ? ' (you)' : ''}</option>`).join('')}</select></div>
-    ${table('Offense', off, true)}${table('Defense', def)}`;
+    ${id === L.user.teamId ? wishCardHTML() : ''}${table('Offense', off, true)}${table('Defense', def)}`;
   box.querySelector('#teamPick').onchange = (e) => { teamView = e.target.value; TABS.team(box); box.scrollTop = 0; };
+  wireWish(box, () => TABS.team(box));
 };
+// ---- wish list: once you've earned it, name players and the GM goes and gets them ----
+const WISH_OK = ['RB', 'WR', 'TE', 'EDGE', 'LB', 'CB', 'S'];
+function canWish(p) {
+  if (!L || p.isUser || !p.team || p.team === L.user.teamId || p.id === L.user.rival || !WISH_OK.includes(p.pos)) return false;
+  const W = LG.wishInfo(L); return W.left > 0 && !W.list.some((w) => w.pid === p.id && ['pending', 'rumor'].includes(w.status));
+}
+function wishCardHTML() {
+  const W = LG.wishInfo(L);
+  const st = { pending: ['blue', 'Working on it'], rumor: ['gold', 'Rumors out'], done: ['green', 'Traded for'], failed: ['red', 'Fell through'], cancelled: ['', 'Cancelled'] };
+  const when = W.when === 'deadline' ? 'before the trade deadline' : 'before next season kicks off';
+  const rows = W.list.slice().reverse().map((w) => `<div class="m-row" style="gap:8px;padding:5px 0;border-top:1px solid #ffffff14">
+      <b style="width:38px">${w.pos}</b><div style="flex:1;min-width:0"><b>${esc(w.name)}</b> <span class="m-small m-muted">from ${esc(LG.teamInfo(L, w.from).abbr)} · ${w.year}</span>
+      ${w.got ? `<div class="m-small m-muted">Cost: ${esc(w.got.join(', ') || 'future considerations')}</div>` : w.why ? `<div class="m-small m-muted">${esc(w.why)}</div>` : ''}</div>
+      <span class="m-tag ${st[w.status][0]}">${st[w.status][1]}</span></div>`).join('');
+  if (!W.total) {
+    const how = [];
+    how.push(W.ring ? `Title here ✓ · play ${Math.max(0, 2 - W.ten)} more season${2 - W.ten === 1 ? '' : 's'} with the team` : 'Win a Super Bowl with this team, then play 2 seasons here');
+    how.push(`or win 2 MVPs (you have ${W.mvps})`);
+    return `<div class="m-card"><h3 class="m-h3">Wish list <span class="m-tag">Locked</span></h3>
+      <p class="m-small m-muted" style="line-height:1.45;margin:4px 0">Stars get a say in who joins them. ${how.join(', ')}. Then you can name players and the GM will try to trade for them.</p>${rows}</div>`;
+  }
+  return `<div class="m-card" style="border-color:#ffcf3d"><h3 class="m-h3">Wish list <span class="m-tag gold">${W.left} of ${W.total} left</span></h3>
+    <p class="m-small m-muted" style="line-height:1.45;margin:4px 0">Name a player and the GM builds the trade. The news leaks it a week early, and the deal lands ${when}. Suggestions you use are gone until you earn more (more seasons here, a title, or MVPs). If the deal falls through, you get the suggestion back.</p>
+    ${W.left ? '<button class="m-btn gold" data-wishpick style="margin:6px 0">Suggest a player</button>' : ''}${rows}
+    <div class="m-small m-muted" style="margin-top:6px">${W.ringSlots ? `Title + ${W.ten} seasons here: ${W.ringSlots}` : ''}${W.ringSlots && W.mvpSlots ? ' · ' : ''}${W.mvpSlots ? `${W.mvps} MVPs: ${W.mvpSlots}` : ''} (you get the higher, max 3)</div></div>`;
+}
+let wishPos = 'WR';
+function wishPicker(after) {
+  const list = Object.values(L.players).filter((p) => canWish(p) && p.pos === wishPos).sort((a, b) => b.rating - a.rating).slice(0, 25);
+  const m = modal(`<h3 class="m-h">Who do you want?</h3>
+    <div class="m-row" style="gap:4px;flex-wrap:wrap;margin:6px 0">${WISH_OK.map((p) => `<button class="m-btn ${p === wishPos ? 'gold' : ''}" data-wp="${p}" style="min-height:0;padding:4px 10px;flex:0">${p}</button>`).join('')}</div>
+    <div style="max-height:52vh;overflow:auto">${list.map((p) => `<div class="m-row click" data-pickwish="${p.id}" style="gap:8px;padding:6px 2px;border-top:1px solid #ffffff14">
+      ${badge(p.team, 'sm')}<div style="flex:1;min-width:0"><b>${esc(LG.fullName(p))}</b> <span class="m-small m-muted">${p.pos} · age ${p.age}</span></div><b class="${rateCls(p.rating)}">${p.rating}</b></div>`).join('') || '<p class="m-muted">Nobody available.</p>'}</div>
+    <button class="m-btn" data-close style="margin-top:8px">Cancel</button>`);
+  m.querySelectorAll('[data-wp]').forEach((b) => b.onclick = () => { wishPos = b.dataset.wp; wishPicker(after); });
+  m.querySelectorAll('[data-pickwish]').forEach((b) => b.onclick = () => confirmWish(b.dataset.pickwish, after));
+}
+function confirmWish(pid, after) {
+  const p = L.players[pid]; const when = LG.wishInfo(L).when === 'deadline' ? 'at the trade deadline' : 'before next season';
+  const m = modal(`<h3 class="m-h">Go get ${esc(LG.fullName(p))}?</h3>
+    <p class="m-small" style="line-height:1.45">${p.pos} · ${p.rating} OVR · age ${p.age} · ${esc(LG.teamLabel(L, p.team))}</p>
+    <p class="m-small m-muted" style="line-height:1.45">The GM decides what to give up (picks and players), so you may lose someone you like. The trade happens ${when}. It usually goes through, but teams sometimes won't sell.</p>
+    <div class="m-row" style="gap:8px;margin-top:8px"><button class="m-btn" data-close style="flex:1">Not yet</button><button class="m-btn gold" id="wishGo" style="flex:1">Tell the GM</button></div>`);
+  m.querySelector('#wishGo').onclick = () => { const r = LG.requestWish(L, pid); closeModal(); save(); if (!r.ok) modal(`<p>${esc(r.msg)}</p><button class="m-btn" data-close>OK</button>`); after(); };
+}
+function wireWish(box, after) {
+  box.querySelector('[data-wishpick]')?.addEventListener('click', () => wishPicker(after));
+  box.querySelectorAll('[data-want]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); confirmWish(b.dataset.want, after); });
+}
 let leadTab = 'pass';
 TABS.leaders = (box) => {
   const cats = {

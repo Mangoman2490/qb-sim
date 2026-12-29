@@ -1,0 +1,37 @@
+<pre id="testout">loading</pre>
+<script type="module">
+import * as LG from '../src/league/league.js';
+import { STAR_POS } from '../src/league/data.js';
+const out = []; const T = (m) => { out.push(m); document.getElementById('testout').textContent = out.join('\n'); };
+try {
+  localStorage.clear();
+  const L = LG.newLeague({ qbFirst: 'Test', qbLast: 'Guy', archetype: 'scrambler', college: Object.keys({ a: 1 })[0], seasonLen: 17, qLen: 3, difficulty: 'pro', draftMode: 'random' });
+  const me = L.teams[10].id; LG.signWithTeam(L, me, 5); LG.startSeason(L); L.user.starter = true;
+  const counts = (tid) => STAR_POS.filter((v, i, a) => a.indexOf(v) === i).map((pos) => pos + Object.values(L.players).filter((p) => p.team === tid && p.pos === pos && !p.retired && !p.isUser).length).join(' ');
+  let W = LG.wishInfo(L); T(`start: total ${W.total} left ${W.left} (locked expected 0)`);
+  L.history.userSeasons.unshift({ year: 2025, team: me, champ: false, mvp: false }, { year: 2026, team: me, champ: true, mvp: false });
+  W = LG.wishInfo(L); T(`ring + 2 seasons: total ${W.total} ten ${W.ten} (expect 1)`);
+  // pick the best WR elsewhere
+  const star = Object.values(L.players).filter((p) => p.pos === 'WR' && p.team && p.team !== me && !p.retired).sort((a, b) => b.rating - a.rating)[0];
+  const from = star.team; T(`want ${LG.fullName(star)} ${star.rating} age ${star.age} from ${from}; my team ${me} before: ${counts(me)} | theirs: ${counts(from)} | myOVR ${L.teams.find((t) => t.id === me).off}/${L.teams.find((t) => t.id === me).def}`);
+  let r = LG.requestWish(L, star.id); T(`request: ${r.ok} ${r.when} ${r.msg || ''}; again: ${LG.requestWish(L, star.id).msg}`);
+  W = LG.wishInfo(L); T(`after: left ${W.left}`);
+  let weeks = 0;
+  while (L.phase === 'regular' && weeks < 12) { LG.simRestOfWeek(L); weeks++; const n = L.news.filter((x) => /Sources:|Trade:|BLOCKBUSTER|fallen apart|couldn't put/.test(x.text) && x.kind === 'user'); if (n.length) { T(`after week ${weeks}: ${n.map((x) => 'Wk' + x.week + ' ' + x.text).join(' || ')}`); if (n.some((x) => !/Sources/.test(x.text))) break; } }
+  const w0 = L.user.wishes[0]; T(`status ${w0.status} ${w0.why || ''} got ${JSON.stringify(w0.got || [])}; star now on ${star.team}`);
+  T(`mine after: ${counts(me)} | theirs: ${counts(from)} | myOVR ${L.teams.find((t) => t.id === me).off}/${L.teams.find((t) => t.id === me).def} | pickTrades ${JSON.stringify(L.pickTrades || [])}`);
+  T('take: ' + (L.news.find((x) => x.kind === 'take')?.text || '-'));
+  // MVP path, request after the deadline -> before next season
+  L.history.userSeasons.push({ year: 2020, team: 'X', mvp: true }, { year: 2021, team: 'X', mvp: true }, { year: 2022, team: 'X', mvp: true });
+  W = LG.wishInfo(L); T(`3 MVPs: total ${W.total} used ${W.used} left ${W.left} when ${W.when}`);
+  const s2 = Object.values(L.players).filter((p) => p.pos === 'CB' && p.team && p.team !== me && !p.retired).sort((a, b) => b.rating - a.rating)[2];
+  r = LG.requestWish(L, s2.id); T(`CB request ${LG.fullName(s2)} ${s2.rating}: ${r.ok} ${r.when}`);
+  let g = 0; while (L.phase !== 'offseason' && g++ < 40) LG.simRestOfWeek(L);
+  const rep = LG.runOffseason(L); T(`offseason ok; rumor: ${L.news.filter((x) => /Sources:/.test(x.text)).slice(0, 1).map((x) => x.text).join('')}`);
+  const dr = L.history.drafts[0]; const traded = (L.pickTrades || []).filter((k) => k.season === L.year - 1);
+  T(`draft picks owned by trade partner: ${traded.map((k) => k.round + ':' + k.to + '=' + dr.picks.filter((pk) => pk.team === k.to && pk.round === k.round).length).join(' ') || 'none this year'}`);
+  LG.startSeason(L);
+  const w1 = L.user.wishes[1]; T(`season start: CB status ${w1.status} ${w1.why || ''} got ${JSON.stringify(w1.got || [])}; news: ${L.news.filter((x) => /BLOCKBUSTER|Trade: the|fallen apart|couldn't put/.test(x.text)).slice(0, 1).map((x) => x.text)}`);
+  T(`roster ${counts(me)}`);
+} catch (e) { T('ERROR ' + e.message + '\n' + e.stack); }
+</script>
