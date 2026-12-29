@@ -1071,7 +1071,7 @@ function maybeReplay(then) {
 }
 function startReplay(h, then, nextLabel) {
   S.rec = h.rec; S.throwRec = h.throwRec;
-  S.replay = { i: 0, time: 0, then, prevPhase: S.phase, cam: null, done: false, los: h.los };
+  S.replay = { i: 0, time: 0, then, prevPhase: S.phase, focus: null, done: false, los: h.los };
   S.phase = 'replay';
   const c = h.cap;
   document.getElementById('rpPlay').textContent = c.play;
@@ -1571,11 +1571,13 @@ function syncMeshes(dt) {
   if (window.__celeCam) { const e = S.cele.e; camera.position.set(e.x + 3.2, 2.0, e.z + 3.2); camera.lookAt(e.x, 1.2, e.z); }
   if (S.phase === 'replay') {
     const R = S.replay; const L = R.los ?? losZ();
-    const fz = ball.visible ? ball.position.z : L, fx = ball.visible ? ball.position.x : 0;
-    const want = new THREE.Vector3(fx * 0.4, 19, Math.min(L + 15, fz + 19));
-    if (!R.cam) R.cam = want.clone(); else R.cam.lerp(want, Math.min(1, dt * 1.8));
-    camera.position.copy(R.cam);
-    camera.lookAt(fx * 0.6, 0, Math.min(L - 5, fz - 7));
+    // follow the ball all the way (a portrait phone only sees ~11 yards across from up here); before the throw, follow the QB
+    const tx = ball.visible ? ball.position.x : qbBody.x, tz = ball.visible ? ball.position.z : Math.min(L, qbBody.z);
+    if (!R.focus) R.focus = new THREE.Vector3(tx, 0, tz);
+    else { const k = Math.min(1, dt * 7); R.focus.x += (tx - R.focus.x) * k; R.focus.z += (tz - R.focus.z) * k; }
+    const F = R.focus, cx = Math.max(-HALF_W, Math.min(HALF_W, F.x));
+    camera.position.set(cx, 16, F.z + 15);
+    camera.lookAt(cx + (F.x - cx) * 0.8, 0, F.z - 2.5);
     if (R.close) { camera.position.set(qbBody.x + 2.2, 1.9, qbBody.z + 1.2); camera.lookAt(qbBody.x, 1.5, qbBody.z); } // debug: close-up of the QB
     if (camera.fov !== 62) { camera.fov = 62; camera.updateProjectionMatrix(); }
   }
@@ -2115,7 +2117,7 @@ document.getElementById('simRestBtn').onclick = () => { if (GM) simRestOfGame();
 // ---------------- loop ----------------
 const timer = new THREE.Timer(); timer.connect(document);
 setupPlay();
-const devMode = /[?&](test|pattest|freeze|presnap|rpthrow|cele)/.test(location.search);
+const devMode = /[?&](test|pattest|freeze|presnap|rpthrow|rpcheck|cele)/.test(location.search);
 if (devMode) { document.body.classList.add('mode-game'); document.body.classList.remove('mode-menu'); }
 if (devMode && new URLSearchParams(location.search).get('camx')) { window.__camE = recv[new URLSearchParams(location.search).get('camx')] || ol[2]; window.__camA = parseFloat(new URLSearchParams(location.search).get('ca') || '1.4'); } // dev: look at one player
 renderer.setAnimationLoop(() => {
@@ -2298,6 +2300,23 @@ if (rpAt !== null && !(preAt > 0)) try {
   S.replay = { i: 0, time: 0, then() {}, prevPhase: S.phase, done: false, close: true }; S.phase = 'replay'; qbBody.p.root.visible = true;
   const tt = (S.throwRec ? S.throwRec.t : 0) + parseFloat(rpAt);
   for (let k = 0; k < 40; k++) { S.replay.time = Math.max(0, tt - (39 - k) / 60); S.replay.i = 0; stepReplay(0); syncMeshes(1 / 60); }
+  S.paused = true;
+} catch (err) { document.title = 'ERR ' + err.message + ' ' + (err.stack || '').split('\n')[1]; }
+// ?rpcheck=<receiver>: throw to him, then play the replay and report how often the ball stays on screen (and ?rpshot=<sec> freezes there)
+const rpCheck = new URLSearchParams(location.search).get('rpcheck');
+if (rpCheck) try {
+  S.keepPlay = true; S.playIdx = +(new URLSearchParams(location.search).get('rpplay') || 2); S.rec = []; S.recT = 0; setupPlay(); snap();
+  for (let i = 0; i < 900 && !S.result; i++) { if (i === 72) requestThrow(rpCheck, false); update(1 / 60); syncMeshes(1 / 60); }
+  for (let i = 0; i < 90; i++) { update(1 / 60); syncMeshes(1 / 60); }
+  const h = { rec: S.rec, throwRec: S.throwRec, cap: replayCaption(), score: null, los: losZ() };
+  startReplay(h, () => {}, 'Next');
+  const shot = parseFloat(new URLSearchParams(location.search).get('rpshot') || '99');
+  let vis = 0, on = 0, worst = 0; const v = new THREE.Vector3();
+  for (let i = 0; i < S.rec.length + 60 && S.replay.time < shot; i++) {
+    stepReplay(1 / 60); syncMeshes(1 / 60); camera.updateMatrixWorld();
+    if (ball.visible) { vis++; v.copy(ball.position).project(camera); const m = Math.max(Math.abs(v.x), Math.abs(v.y)); worst = Math.max(worst, m); if (m < 0.9) on++; }
+  }
+  document.title = `RPCHECK ${S.result && S.result.type} ${S.result && S.result.yards}y ball on screen ${on}/${vis} worst ${worst.toFixed(2)}`;
   S.paused = true;
 } catch (err) { document.title = 'ERR ' + err.message + ' ' + (err.stack || '').split('\n')[1]; }
 const celeQ = new URLSearchParams(location.search).get('cele');
