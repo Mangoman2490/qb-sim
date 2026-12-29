@@ -23,24 +23,7 @@ const BACK_MPS = 2.4;        // Backpedal covers about 2.4 m/s at timeScale 1
 const FADE = 0.12;
 export const CATCH_T = 0.2;   // Catch_Run / Catch_Stand: hands come together in front of the chest at 0.2 s
 const CATCH_END = 0.85;     // ...and the ball is tucked by about here, back into the run           // crossfade into one-shot clips (falls, juke)
-const RELEASE_T = 0.53;
-// The Run / Sprint clips lift the thigh to horizontal and past it (81° jog, 104° sprint), which reads as high knees.
-// Past KNEE_FREE the forward swing is compressed by KNEE_K; the foot-plant part of the stride (under KNEE_FREE) is untouched.
-const KNEE_FREE = 25 * Math.PI / 180, KNEE_K = 0.5;
-const _q = new THREE.Quaternion(), _qi = new THREE.Quaternion();
-// thigh: the bone; rest: its bind-pose local quaternion; k: 0..1 how much to apply (the running clips' weight)
-export function calmThigh(thigh, rest, k) {
-  if (k <= 0) return;
-  _qi.copy(rest).invert(); _q.copy(_qi).multiply(thigh.quaternion);   // rotation away from rest, in the thigh's parent frame
-  if (_q.w < 0) { _q.x = -_q.x; _q.y = -_q.y; _q.z = -_q.z; _q.w = -_q.w; }
-  if (_q.x >= 0) return;                                               // swinging back: leave it (forward is about -X)
-  const a = 2 * Math.acos(Math.min(1, _q.w));
-  if (a <= KNEE_FREE) return;
-  const na = KNEE_FREE + (a - KNEE_FREE) * KNEE_K, a2 = a + (na - a) * k;
-  const sn = Math.sin(a / 2), s2 = Math.sin(a2 / 2) / sn;
-  _q.set(_q.x * s2, _q.y * s2, _q.z * s2, Math.cos(a2 / 2));
-  thigh.quaternion.copy(rest).multiply(_q);
-}      // the ball leaves the hand this far into the Throw clip
+const RELEASE_T = 0.53;      // the ball leaves the hand this far into the Throw clip
 
 export async function loadProModels(builds = PRO_BUILDS, dir = './assets/models/') {
   const loader = new GLTFLoader();
@@ -160,7 +143,6 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
   const player = { root, recolor, is3D: true, pro: true, carrying: false, ownFalls: true };
 
   const HAR = bone('handR');
-  const THIGHS = ['thighL', 'thighR'].map((n) => { const b = bone(n); return b && { b, rest: b.quaternion.clone() }; }).filter(Boolean);
   let juking = false, sprinting = false, inStance = false, phase = Math.random(); // phase: where in the stride cycle he is (0..1), shared by jog and sprint
   const STRIDE = ['Run', 'Run_Ball', 'Sprint', 'Sprint_Ball', 'Stiff_Arm'].filter((n) => act[n]);
   for (const n of STRIDE) act[n].timeScale = 0; // driven by phase, not by the mixer clock
@@ -198,8 +180,6 @@ export function makeProPlayer({ jersey, pants, helmet, num, skin = SKIN_TONES[2]
     for (const n of STRIDE) act[n].time = phase * act[n].getClip().duration;
     if (act.Backpedal) act.Backpedal.timeScale = Math.max(0.5, Math.min(1.8, speed / (BACK_MPS * S)));
     mixer.update(dt);
-    const runW = Math.min(1, (w.Run || 0) + (w.Run_Ball || 0) + (w.Sprint || 0) + (w.Sprint_Ball || 0) + (w.Stiff_Arm || 0));
-    for (const th of THIGHS) calmThigh(th.b, th.rest, runW);
     // juke: a one-shot on top of the run (0.5 s), mirrored for a cut to his right
     if (mv && mv.kind === 'juke' && act.Juke) {
       juking = true; mirror(mv.dir < 0);
